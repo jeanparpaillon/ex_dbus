@@ -1,12 +1,41 @@
 defmodule DBus.Message do
   @moduledoc """
-  Functions for building D-Bus messages
+  D-Bus messages: how to build one, and how to read one.
+
+  A call is built from a path and a member, and its reply from the call:
+
+      call =
+        DBus.Message.method_call("/org/example/Hello", "SayHello",
+          interface: "org.example.Hello",
+          destination: "org.example.Hello",
+          signature: "s",
+          args: ["Ada"]
+        )
+
+      DBus.Message.method_return(call, "s", ["Hello Ada"])
+      DBus.Message.error(call, "org.example.Hello.Error.TooLong", "One name at a time")
+
+  The connection gives a message its serial when it sends it
+  (`DBus.Connection.send/2`, `DBus.Connection.reply/3`). It is there too that
+  arguments which do not fit their signature are refused, with
+  `{:error, {:marshal, reason}}`.
+
+  ## Signatures
+
+  A signature is written as D-Bus writes it, `"a{sv}"`. Its parsed form,
+  `[{:dict, :string, :variant}]`, is accepted wherever the written one is.
+
+  ## Values
+
+  Arguments are the terms of erlang-dbus: binaries for strings, tuples for
+  structures, maps for dictionaries. The type of a variant is stated with a
+  `dbus_variant` record:
+
+      require DBus.Message
+      DBus.Message.dbus_variant(type: :uint32, value: 3)
+
+  It is `:dbus_message` and the builders of erlang-dbus, for Elixir.
   """
-  alias DBus.DOM.Builder.Finder
-  alias DBus.Schema
-
-  import Bitwise
-
   require Record
 
   Record.defrecord(
@@ -28,17 +57,8 @@ defmodule DBus.Message do
     Record.extract(:dbus_variant, from_lib: "dbus/include/dbus.hrl")
   )
 
-  @type path :: String.t()
-  @type interface :: String.t()
-  @type member :: String.t()
-  @type error_name :: String.t()
-  @type reply_serial :: non_neg_integer()
-  @type destination :: String.t()
-  @type sender :: String.t()
-  @type signature_field :: signature()
-  @type unix_fds :: non_neg_integer()
-
-  @type type() ::
+  @typedoc "A single complete type, parsed."
+  @type dbus_type() ::
           :byte
           | :boolean
           | :int16
@@ -52,502 +72,235 @@ defmodule DBus.Message do
           | :string
           | :object_path
           | :signature
-          | {:array, type()}
-          | {:struct, [type()]}
           | :variant
-          | {:dict, type(), type()}
-          | :empty
+          | {:array, dbus_type()}
+          | {:struct, [dbus_type()]}
+          | {:dict, dbus_type(), dbus_type()}
 
-  @type signature() :: [type()]
+  @typedoc "A signature, written (`\"su\"`) or parsed (`[:string, :uint32]`)."
+  @type signature() :: String.t() | [dbus_type()]
 
-  @type field() ::
-          :invalid
-          | :path
-          | :interface
-          | :member
-          | :error_name
-          | :reply_serial
-          | :destination
-          | :sender
-          | :signature
-          | :unix_fds
+  @type message_type() :: :invalid | :method_call | :method_return | :error | :signal
 
-  @type message_type() ::
-          :invalid
-          | :method_call
-          | :method_return
-          | :error
-          | :signal
+  @type method_call_option() ::
+          {:interface, String.t() | nil}
+          | {:destination, String.t() | nil}
+          | {:signature, signature()}
+          | {:args, [term()]}
+          | {:no_reply_expected, boolean()}
+          | {:no_auto_start, boolean()}
 
-  @message_type_code %{
-    :invalid => 0,
-    :method_call => 1,
-    :method_return => 2,
-    :error => 3,
-    :signal => 4
-  }
+  # "Header Fields" of the specification. They are macros in `dbus.hrl`, which
+  # Elixir cannot read.
+  @field_path 1
+  @field_interface 2
+  @field_member 3
+  @field_error_name 4
+  @field_reply_serial 5
+  @field_destination 6
+  @field_sender 7
+  @field_signature 8
 
-  @message_type_name Map.new(@message_type_code, fn {name, code} -> {code, name} end)
-
-  @flag_no_reply_expected 1
-  @flag_no_auto_start 2
-  @flag_allow_interactive_authorization 4
+  ###
+  ### Builders
+  ###
 
   @doc """
-  Creates a method_call with plain interface and member name
+  Builds a method call.
+
+  Options:
+
+    * `:interface` - the interface of the member. D-Bus lets a call name none;
+    * `:destination` - the name of the connection that serves the object. A bus
+      needs it to route the call;
+    * `:signature` - the types of the arguments, `""` by default;
+    * `:args` - the list of the arguments, one element per complete type of the
+      signature, `[]` by default;
+    * `:no_reply_expected` - ask for no reply, neither a return nor an error;
+    * `:no_auto_start` - ask the bus not to start a service to take the call.
+
+  An unknown option, or a signature that does not parse, raises `ArgumentError`.
   """
-  @spec method_call(interface(), member()) :: t()
-  def method_call(interface, member) do
-    dbus_message()
-    |> type(:method_call)
-    |> interface(interface)
-    |> member(member)
+  @spec method_call(path :: String.t(), member :: String.t(), [method_call_option()]) :: t()
+  def method_call(path, member, opts \\ []) do
+    opts =
+      Keyword.validate!(opts, [
+        :interface,
+        :destination,
+        signature: "",
+        args: [],
+        no_reply_expected: false,
+        no_auto_start: false
+      ])
+
+    {body, options} = Keyword.split(opts, [:signature, :args])
+    # erlang-dbus takes an option that is there as set: `nil` would be a name.
+    options = Enum.reject(options, fn {_name, value} -> is_nil(value) end)
+
+    :dbus_method_call.build(
+      member,
+      path,
+      {parse_signature!(body[:signature]), body[:args]},
+      options
+    )
   end
 
   @doc """
-  Creates a new D-Bus method call message with the given interface and member.
+  Builds the successful reply to `call`.
+
+  `values` is the list of what the method returns, one element per complete type
+  of `signature`. A method that returns nothing is still answered, with `""` and
+  `[]`.
   """
-  @spec method_call(module(), interface(), member()) :: t()
-  def method_call(schema, interface, member)
-      when is_atom(schema) and is_binary(interface) and is_binary(member) do
-    dbus_message()
-    |> type(:method_call)
-    |> interface(interface)
-    |> member(member)
-    |> when_valid(&validate_schema(&1, schema, :method))
+  @spec method_return(call :: t(), signature(), values :: [term()]) :: t()
+  def method_return(call, signature, values) do
+    :dbus_method_return.build(call, parse_signature!(signature), values)
   end
 
   @doc """
-  Returns a message of type method_return from given method_call
-  """
-  @spec method_return(t()) :: t()
-  def method_return(orig) do
-    case type(orig) do
-      :method_call ->
-        dbus_message()
-        |> type(:method_return)
-        |> reply_serial(serial(orig))
-        |> destination(sender(orig))
+  Builds the error that replies to `call`.
 
-      _ ->
-        dbus_message()
-        |> add_error(:type, "origin message is not a method call")
-    end
-  end
+  `name` is the name of the error, formed like an interface name, and `text` the
+  message a person reads.
+  """
+  @spec error(call :: t(), name :: String.t(), text :: String.t()) :: t()
+  defdelegate error(call, name, text), to: :dbus_error, as: :build
+
+  ###
+  ### Readers
+  ###
 
   @doc """
-  Creates a message of type signal
-  """
-  @spec signal(module(), interface(), member()) :: t()
-  def signal(schema, interface, member)
-      when is_atom(schema) and is_binary(interface) and is_binary(member) do
-    dbus_message()
-    |> type(:signal)
-    |> interface(interface)
-    |> member(member)
-    |> when_valid(&validate_schema(&1, schema, :signal))
-  end
-
-  @doc """
-  Returns a message of type error, from a method_call
-  """
-  @spec error(t(), error_name()) :: t()
-  def error(orig, error_name) do
-    case type(orig) do
-      t when t in [:method_call, :signal] ->
-        dbus_message()
-        |> type(:error)
-        |> serial(serial(orig))
-        |> error_name(error_name)
-
-      _ ->
-        dbus_message()
-        |> add_error(:type, "origin message is not a method_call or signal")
-    end
-  end
-
-  @doc """
-  Returns message type
+  The type of a message.
   """
   @spec type(t()) :: message_type()
-  def type(message) do
-    code =
-      message
-      |> dbus_message(:header)
-      |> dbus_header(:type)
-
-    Map.get(@message_type_name, code, :invalid)
-  end
+  defdelegate type(message), to: :dbus_message, as: :get_type
 
   @doc """
-  Set message type
-  """
-  @spec type(t(), message_type()) :: t()
-  def type(message, :invalid) do
-    add_error(message, :type, :invalid)
-  end
-
-  def type(message, type) do
-    case @message_type_code[type] do
-      nil ->
-        add_error(message, :type, :invalid)
-
-      code ->
-        # `#dbus_header.type` holds the wire code, not the name: `marshal_header/1`
-        # writes it as a `byte`.
-        header =
-          message
-          |> dbus_message(:header)
-          |> dbus_header(type: code)
-
-        dbus_message(message, header: header)
-    end
-  end
-
-  @doc """
-  Returns error_name field
-  """
-  @spec error_name(t()) :: error_name() | nil
-  def error_name(message) do
-    find_field(message, :error_name)
-  end
-
-  @doc """
-  Sets the error_name field
-  """
-  @spec error_name(t(), error_name()) :: t()
-  def error_name(message, error_name) do
-    error_name_field = build_field(:error_name, error_name)
-
-    add_header_field(message, error_name_field)
-  end
-
-  @doc """
-  Returns reply_serial field
-  """
-  @spec reply_serial(t()) :: reply_serial()
-  def reply_serial(message) do
-    find_field(message, :reply_serial, 0)
-  end
-
-  @doc """
-  Set reply_serial field
-  """
-  @spec reply_serial(t(), reply_serial()) :: t()
-  def reply_serial(message, reply_serial) do
-    reply_serial_field = build_field(:reply_serial, reply_serial)
-
-    add_header_field(message, reply_serial_field)
-  end
-
-  @doc """
-  Returns message interface
-  """
-  @spec interface(t()) :: String.t() | nil
-  def interface(message) do
-    find_field(message, :interface)
-  end
-
-  @doc """
-  Set message interface
-  """
-  @spec interface(t(), interface()) :: t()
-  def interface(message, interface) do
-    interface_field = build_field(:interface, interface)
-
-    add_header_field(message, interface_field)
-  end
-
-  @doc """
-  Returns message member
-  """
-  @spec member(t()) :: String.t() | nil
-  def member(message) do
-    find_field(message, :member)
-  end
-
-  @doc """
-  Set message member
-  """
-  @spec member(t(), member()) :: t()
-  def member(message, member) do
-    member_field = build_field(:member, member)
-
-    add_header_field(message, member_field)
-  end
-
-  @doc """
-  Returns message sender
-  """
-  @spec sender(t()) :: sender()
-  def sender(message) do
-    find_field(message, :sender)
-  end
-
-  @doc """
-  Validate interface and member against schema
-
-  If valid, set body signature
-  """
-  @spec validate_schema(t(), module(), atom()) :: t()
-  def validate_schema(message, mod, type) do
-    interface_name = interface(message)
-    member_name = member(message)
-
-    with {:schema, {:ok, schema}} <- {:schema, Schema.schema(mod)},
-         {:interface, {:ok, interface}} <-
-           {:interface, Finder.find(schema, interface_name)},
-         {:member, {:ok, member}} <-
-           {:member, find_member(interface, member_name, type)} do
-      signature = member_signature(member)
-
-      message
-      |> dbus_message(body_sig: signature)
-    else
-      {:schema, {:error, reason}} ->
-        add_error(message, :schema, reason)
-
-      {:interface, :error} ->
-        add_error(message, :interface, :not_found)
-
-      {:member, {:error, reason}} ->
-        add_error(message, :member, reason)
-    end
-  end
-
-  @doc """
-  Returns message path
-  """
-  @spec path(t()) :: path() | nil
-  def path(message) do
-    find_field(message, :path)
-  end
-
-  @doc """
-  Set message path
-  """
-  @spec path(t(), path()) :: t()
-  def path(message, path) do
-    path_field = build_field(:path, path)
-
-    add_header_field(message, path_field)
-  end
-
-  @doc """
-  Returns body signature
-  """
-  @spec signature(t()) :: signature()
-  def signature(message) do
-    dbus_message(message, :body_sig)
-  end
-
-  @doc """
-  Returns message body
-  """
-  @spec body(t()) :: any()
-  def body(message) do
-    dbus_message(message, :body)
-  end
-
-  @doc """
-  Set body with given signature
-  """
-  @spec body(t(), signature(), any()) :: t()
-  def body(message, signature, body) do
-    message
-    |> dbus_message(body_sig: signature, body: body)
-  end
-
-  @doc """
-  Set body
-  """
-  @spec body(t(), any()) :: t()
-  def body(message, body) do
-    message
-    |> dbus_message(body: body)
-  end
-
-  @doc """
-  Returns message destination
-  """
-  @spec destination(t()) :: destination() | nil
-  def destination(message) do
-    find_field(message, :destination)
-  end
-
-  @doc """
-  Set message destination
-  """
-  @spec destination(t(), destination()) :: t()
-  def destination(message, destination) do
-    destination_field = build_field(:destination, destination)
-
-    add_header_field(message, destination_field)
-  end
-
-  @doc """
-  Returns no_reply_expected flag
-  """
-  @spec no_reply_expected?(t()) :: boolean()
-  def no_reply_expected?(message) do
-    get_header_flag(message, @flag_no_reply_expected)
-  end
-
-  @doc """
-  Set no_reply_expected option, if message is a method_call
-  """
-  @spec no_reply_expected(t()) :: t()
-  def no_reply_expected(message) do
-    case type(message) do
-      :method_call ->
-        set_header_flag(message, @flag_no_reply_expected)
-
-      _ ->
-        message
-    end
-  end
-
-  @doc """
-  Returns no_auto_start flag
-  """
-  @spec no_auto_start?(t()) :: boolean()
-  def no_auto_start?(message) do
-    get_header_flag(message, @flag_no_auto_start)
-  end
-
-  @doc """
-  Set no_auto_start option, if message is a method_call
-  """
-  @spec no_auto_start(t()) :: t()
-  def no_auto_start(message) do
-    case type(message) do
-      :method_call ->
-        set_header_flag(message, @flag_no_auto_start)
-
-      _ ->
-        message
-    end
-  end
-
-  @doc """
-  Returns allow_interactive_authorization flag
-  """
-  @spec allow_interactive_authorization?(t()) :: boolean()
-  def allow_interactive_authorization?(message) do
-    get_header_flag(message, @flag_allow_interactive_authorization)
-  end
-
-  @doc """
-  Set allow_interactive_authorization option, if message is a method_call
-  """
-  @spec allow_interactive_authorization(t()) :: t()
-  def allow_interactive_authorization(message) do
-    case type(message) do
-      :method_call ->
-        set_header_flag(message, @flag_allow_interactive_authorization)
-
-      _ ->
-        message
-    end
-  end
-
-  @doc """
-  Returns message serial
+  The serial of a message, which its connection gives it: 0 until it is sent.
   """
   @spec serial(t()) :: non_neg_integer()
-  def serial(message) do
-    message
-    |> dbus_message(:header)
-    |> dbus_header(:serial)
-  end
+  defdelegate serial(message), to: :dbus_message, as: :get_serial
 
   @doc """
-  Set message serial
+  The arguments of a message, as a list: one element per complete type of its
+  signature.
   """
-  @spec serial(t(), reply_serial()) :: t()
-  def serial(message, serial) when is_integer(serial) and serial > 0 do
-    header =
-      message
-      |> dbus_message(:header)
-      |> dbus_header(serial: serial)
-
-    message
-    |> dbus_message(header: header)
-  end
-
-  def serial(message, _) do
-    add_error(message, :serial, :invalid)
-  end
+  @spec args(t()) :: [term()]
+  defdelegate args(message), to: :dbus_message, as: :get_args
 
   @doc """
-  Returns true if any error in the message construction
+  The body of a message, as erlang-dbus holds it.
+
+  For a received message it is `:undefined` without argument, the bare value for
+  one argument, and a tuple for several. Two strings and one structure of two
+  strings have the same body: read the arguments with `args/1`.
   """
-  @spec errors?(t()) :: boolean()
-  def errors?(message) do
-    not Enum.empty?(dbus_message(message, :errors))
-  end
+  @spec body(t()) :: term()
+  defdelegate body(message), to: :dbus_message, as: :get_body
 
   @doc """
-  Add error to accumulator
+  The file descriptor that an `h` value of the body stands for.
+
+  The value is an index in the descriptors that come with the message. A
+  descriptor belongs to the process that received the message, which closes it.
   """
-  @spec add_error(t(), atom(), term()) :: t()
-  def add_error(message, field, reason) do
-    errors =
-      message
-      |> dbus_message(:errors)
-      |> Map.update(field, [reason], fn existing -> [reason | existing] end)
-
-    dbus_message(message, errors: errors)
-  end
-
-  @field_specs [
-    invalid: {0, nil},
-    path: {1, :object_path},
-    interface: {2, :string},
-    member: {3, :string},
-    error_name: {4, :string},
-    reply_serial: {5, :uint32},
-    destination: {6, :string},
-    sender: {7, :string},
-    signature: {8, :signature},
-    unix_fds: {9, :uint32}
-  ]
-
-  @spec find_field(t(), field()) :: term() | nil
-  def find_field(message, field),
-    do: find_field(message, field, nil)
-
-  @spec find_field(t(), field(), term()) :: term()
-  @field_specs
-  |> Enum.each(fn {name, {code, _type}} ->
-    def find_field(message, unquote(name), default) do
-      unquote(code)
-      |> :dbus_message.find_field(message, default)
-      |> unwrap_field()
-    end
-  end)
-
-  def find_field(_message, field, _default) when is_atom(field),
-    do: raise("Unknown field: #{field}")
-
-  @field_specs
-  |> Enum.each(fn {name, {code, type}} ->
-    def build_field(unquote(name), value) do
-      {unquote(code), dbus_variant(type: unquote(type), value: value)}
-    end
-  end)
-
+  @spec fd(index :: non_neg_integer(), t()) ::
+          {:ok, non_neg_integer()} | {:error, {:bad_fd_index, term()}}
   defdelegate fd(index, message), to: :dbus_message
 
   @doc """
-  Execute fun on the message if it is valid, else returns message as is
+  The object path a call is made to, or a signal is emitted from.
   """
-  @spec when_valid(t(), (t() -> t())) :: t()
-  def when_valid(message, fun) do
-    if errors?(message) do
-      message
-    else
-      fun.(message)
+  @spec path(t()) :: String.t() | nil
+  def path(message), do: field(message, @field_path)
+
+  @doc """
+  The interface of the member, or `nil`: a method call may name none.
+  """
+  @spec interface(t()) :: String.t() | nil
+  def interface(message), do: field(message, @field_interface)
+
+  @doc """
+  The name of the method or of the signal.
+  """
+  @spec member(t()) :: String.t() | nil
+  def member(message), do: field(message, @field_member)
+
+  @doc """
+  The unique name of the connection that sent the message.
+
+  The bus writes it: it is `nil` in a message that did not go through one.
+  """
+  @spec sender(t()) :: String.t() | nil
+  def sender(message), do: field(message, @field_sender)
+
+  @doc """
+  The name of the connection the message is for, or `nil`.
+  """
+  @spec destination(t()) :: String.t() | nil
+  def destination(message), do: field(message, @field_destination)
+
+  @doc """
+  The name of an error, or `nil` for a message that is not one.
+  """
+  @spec error_name(t()) :: String.t() | nil
+  def error_name(message), do: field(message, @field_error_name)
+
+  @doc """
+  The serial of the call a message replies to, or `nil` if it is not a reply.
+  """
+  @spec reply_serial(t()) :: pos_integer() | nil
+  def reply_serial(message), do: field(message, @field_reply_serial)
+
+  @doc """
+  The signature of the arguments, as D-Bus writes it. It is `""` without
+  argument.
+  """
+  @spec signature(t()) :: String.t()
+  def signature(message) do
+    # The marshaller writes the field when it encodes the message. Until then a
+    # built message has the parsed types, and no field.
+    case dbus_message(message, :body_sig) do
+      :undefined -> field(message, @field_signature) || ""
+      types -> write_types(types)
+    end
+  end
+
+  @doc """
+  Tells whether the caller asked for no reply.
+
+  `DBus.Connection.reply/3` looks at it, and sends nothing.
+  """
+  @spec no_reply_expected?(t()) :: boolean()
+  defdelegate no_reply_expected?(message), to: :dbus_method_call, as: :no_reply_expected
+
+  ###
+  ### Signatures
+  ###
+
+  @doc """
+  Parses a signature into the list of its complete types.
+
+      iex> DBus.Message.parse_signature!("sa{sv}")
+      [:string, {:dict, :string, :variant}]
+
+  A signature that is parsed already is returned as it is. One that does not
+  parse raises `ArgumentError`.
+  """
+  @spec parse_signature!(signature()) :: [dbus_type()]
+  def parse_signature!(types) when is_list(types), do: types
+
+  def parse_signature!(signature) when is_binary(signature) do
+    case :dbus_marshaller.unmarshal_signature(signature) do
+      {:ok, types} ->
+        types
+
+      :more ->
+        raise ArgumentError, "invalid D-Bus signature #{inspect(signature)}: it is cut short"
+
+      {:error, reason} ->
+        raise ArgumentError, "invalid D-Bus signature #{inspect(signature)}: #{inspect(reason)}"
     end
   end
 
@@ -555,75 +308,39 @@ defmodule DBus.Message do
   ### Private
   ###
 
-  # `build_field/2` wraps a header field value in a `dbus_variant`, which is what
-  # `dbus_marshaller` needs to write the `a(yv)` header field array. A message
-  # coming off the wire holds the bare value instead, because unmarshalling a
-  # variant yields the value alone. Accessors have to read both.
-  defp unwrap_field(dbus_variant(value: value)), do: value
-  defp unwrap_field(value), do: value
-
-  defp add_header_field(message, field) do
-    header = dbus_message(message, :header)
-    fields = dbus_header(header, :fields)
-
-    header =
-      header
-      |> dbus_header(fields: [field | fields])
-
-    dbus_message(message, header: header)
-  end
-
-  # The finders return the signature as it is written in the schema, e.g. "su".
-  # `body_sig` holds the parsed form, `[:string, :uint32]`.
-  defp member_signature({:method, _, _, _} = method) do
-    method
-    |> Finder.get_method_signature()
-    |> parse_signature()
-  end
-
-  defp member_signature({:signal, _, _} = signal) do
-    signal
-    |> Finder.get_signal_signature()
-    |> parse_signature()
-  end
-
-  defp parse_signature(signature) do
-    {:ok, parsed} = :dbus_marshaller.unmarshal_signature(signature)
-    parsed
-  end
-
-  defp set_header_flag(message, flag) do
-    header = dbus_message(message, :header)
-    flags = dbus_header(header, :flags)
-    flags = flags |> bor(flag)
-
-    header = dbus_header(header, flags: flags)
-    dbus_message(message, header: header)
-  end
-
-  defp get_header_flag(message, flag) do
-    header = dbus_message(message, :header)
-    flags = dbus_header(header, :flags)
-    (flags &&& flag) != 0
-  end
-
-  defp find_member(interface, member_name, :method) do
-    case Finder.find(interface, member_name) do
-      {:ok, {:method, _, _, _} = method} ->
-        {:ok, method}
-
-      _ ->
-        {:error, :not_found}
+  # A field of a built message is the variant the marshaller writes. Reading a
+  # variant gives its value alone, so a field of a received message is bare.
+  defp field(message, code) do
+    case :dbus_message.find_field(code, message) do
+      :undefined -> nil
+      dbus_variant(value: value) -> value
+      value -> value
     end
   end
 
-  defp find_member(interface, member_name, :signal) do
-    case Finder.find(interface, member_name) do
-      {:ok, {:signal, _, _} = signal} ->
-        {:ok, signal}
+  # The type codes of the specification, "Summary of types". erlang-dbus exports
+  # the parser of a signature, and not its writer.
+  @type_codes %{
+    byte: "y",
+    boolean: "b",
+    int16: "n",
+    uint16: "q",
+    int32: "i",
+    uint32: "u",
+    int64: "x",
+    uint64: "t",
+    double: "d",
+    unix_fd: "h",
+    string: "s",
+    object_path: "o",
+    signature: "g",
+    variant: "v"
+  }
 
-      _ ->
-        {:error, :not_found}
-    end
-  end
+  defp write_types(types), do: Enum.map_join(types, &write_type/1)
+
+  defp write_type({:array, type}), do: "a" <> write_type(type)
+  defp write_type({:struct, types}), do: "(" <> write_types(types) <> ")"
+  defp write_type({:dict, key, value}), do: "a{" <> write_type(key) <> write_type(value) <> "}"
+  defp write_type(type), do: Map.fetch!(@type_codes, type)
 end

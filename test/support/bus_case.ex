@@ -45,9 +45,13 @@ defmodule DBus.BusCase do
   arguments. The reply comes to the calling process.
   """
   def call(client, destination, path, interface, member, signature \\ "", args \\ []) do
-    {:ok, types} = :dbus_marshaller.unmarshal_signature(signature)
-    options = [interface: interface, destination: destination]
-    message = :dbus_method_call.build(member, path, {types, args}, options)
+    message =
+      DBus.Message.method_call(path, member,
+        interface: interface,
+        destination: destination,
+        signature: signature,
+        args: args
+      )
 
     DBus.RPC.call(client.conn, message, @timeout)
   end

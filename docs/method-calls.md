@@ -4,8 +4,8 @@
 part of the story [#52](https://github.com/jeanparpaillon/erlang-dbus/issues/52)
 **Repositories:** ex_dbus, and one task in erlang-dbus
 ([plan](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/plans/server-methods.md))
-**State:** agreed on 2026-12-18. Task 8.1 of §9 is implemented: the pin, §3.1,
-its part of §3.9, and the harness of §6. Baseline, which §2 describes: ex_dbus
+**State:** agreed on 2026-12-18. Tasks 8.1 and 8.2 of §9 are implemented: §3.1,
+§3.2, §3.9, and the harness of §6. Baseline, which §2 describes: ex_dbus
 `next` at `1afc9a7`, erlang-dbus `next` at `f91b1dc`
 
 This is the design of the first server feature of
@@ -128,19 +128,23 @@ would have built.
 | `error(call, name, text)` | `:dbus_error.build/3` |
 | `type/1`, `serial/1`, `body/1`, `fd/2` | `:dbus_message.get_type/1`, `get_serial/1`, `get_body/1`, `fd/2` |
 | `args/1` | `:dbus_message.get_args/1` (erlang-dbus task 7.7): always a list |
-| `path/1`, `interface/1`, `member/1`, `sender/1`, `destination/1`, `error_name/1`, `reply_serial/1`, `signature/1` | `:dbus_message.find_field/3` |
+| `path/1`, `interface/1`, `member/1`, `sender/1`, `destination/1`, `error_name/1`, `reply_serial/1`, `signature/1` | `:dbus_message.find_field/2`, and `nil` for a field that is not there (`""` for `signature/1`) |
 | `no_reply_expected?/1` | `:dbus_method_call.no_reply_expected/1` |
+| `parse_signature!/1` | `:dbus_marshaller.unmarshal_signature/1`, raising |
 
 - **A signature is written as D-Bus writes it**, `"a{sv}"`, in this module
-  and in a contract. It is parsed with
-  `:dbus_marshaller.unmarshal_signature/1`; one that does not parse raises
+  and in a contract. It is parsed with `parse_signature!/1`, which a contract
+  uses at compile time; one that does not parse raises
   `ArgumentError`. The parsed form (`[{:dict, :string, :variant}]`) is
   accepted too.
-- **Two things of the protocol stay written here**, because Elixir cannot
-  read an Erlang macro: the codes of the header fields ("Header Fields" of
-  the specification), and the fact that a field of a built message is held
-  in a `dbus_variant` record while a field of a decoded one is the bare
-  value. The readers return the bare value in both cases.
+- **Three things of the protocol stay written here.** The codes of the
+  header fields ("Header Fields" of the specification), because Elixir
+  cannot read an Erlang macro. The fact that a field of a built message is
+  held in a `dbus_variant` record while a field of a decoded one is the bare
+  value: the readers return the bare value in both cases. And the type
+  codes, because `signature/1` writes the signature of a built message,
+  which has its parsed types and no `SIGNATURE` field yet, and erlang-dbus
+  exports the parser of a signature and not its writer.
 - The records `dbus_message`, `dbus_header` and `dbus_variant` stay
   extracted from `dbus/include/dbus.hrl`. A variant in a body is a
   `dbus_variant` record.

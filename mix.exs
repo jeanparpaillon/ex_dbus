@@ -42,7 +42,6 @@ defmodule DBus.MixProject do
     [
       {:dbus, github: "jeanparpaillon/erlang-dbus", branch: "next"},
       # {:dbus, "~> 0.8.0"},
-      {:saxy, "~> 1.6.0"},
 
       # Development
       {:dialyxir, "~> 1.4.0", only: [:dev, :test], runtime: false},
