@@ -1,0 +1,269 @@
+# Server-side API design
+
+Status: agreed design, not yet implemented. Decided on 2026-12-18.
+Baseline: branch `next` at `8274f07`.
+
+This document describes how an application exposes objects on D-Bus with
+ex_dbus. It replaces `DBus.Schema`, `DBus.Router` and the current
+`DBus.Service`. There is no compatibility layer: the old modules are removed,
+not deprecated.
+
+## User story
+
+> As an Elixir developer exposing an application on D-Bus, I want to declare an
+> interface once, implement it in an ordinary supervised process, and state
+> separately where it is published (bus, name, object paths), so that the same
+> contract serves my server, my client proxies and introspection, and so that I
+> never build messages or mutate schema trees by hand.
+
+### Acceptance criteria
+
+- The tray-icon example needs no router, no schema tree surgery and no
+  hand-built reply message.
+- `org.freedesktop.DBus.Properties` (`Get`, `Set`, `GetAll`) and
+  `org.freedesktop.DBus.Introspectable` work on every exported object without
+  the application declaring them.
+- A handler returns values only. Their D-Bus types come from the contract.
+- A slow handler on one object does not delay a call to another object.
+- Failing to get the well-known name, and losing it later, are both visible to
+  the application.
+
+## Three layers
+
+| Layer | Module | Holds | Does not hold |
+|---|---|---|---|
+| Contract | `DBus.Interface` | Interface name, methods, properties, signals, annotations | Object paths, handlers, state |
+| Server | `DBus.Server` | Handlers and state for one exported object | Bus name, object path |
+| Service | `DBus.Service` | Bus, well-known name, object tree | Handler code |
+
+The **service** is what is on the bus. The **server** is the process that
+answers. The **contract** sits under both, and under client proxies.
+
+```elixir
+# Contract: no paths, no handlers. Shared by servers and proxies.
+defmodule Hello.Interface do
+  use DBus.Interface, name: "org.example.Hello"
+
+  method "SayHello" do
+    arg "name", "s", :in
+    arg "message", "s", :out
+  end
+
+  property "Greeting", "s", :readwrite, emits_changed: true
+
+  signal "Greeted" do
+    arg "name", "s"
+  end
+end
+
+# Server: implementation and state. One process per exported object.
+defmodule Hello.Server do
+  use DBus.Server, interfaces: [Hello.Interface]
+
+  @impl true
+  def init(opts), do: {:ok, %{greeting: Keyword.get(opts, :greeting, "Hello")}}
+
+  @impl true
+  def handle_method("SayHello", [name], _call, state) do
+    DBus.Server.emit(Hello.Interface, "Greeted", [name])
+    {:reply, ["#{state.greeting} #{name}"], state}
+  end
+
+  @impl true
+  def handle_get("Greeting", _call, state), do: {:reply, state.greeting, state}
+
+  @impl true
+  def handle_set("Greeting", value, _call, state), do: {:ok, %{state | greeting: value}}
+end
+
+# Service: what is on the bus.
+defmodule Hello.Service do
+  use DBus.Service, name: "org.example.Hello"
+
+  object "/org/example/Hello", Hello.Server, greeting: "Hi"
+end
+
+children = [
+  {DBus, [:session]},
+  {Hello.Service, bus: :session}
+]
+```
+
+## Decisions
+
+1. **Handler shape.** The base API is the generic `handle_method/4`, matching
+   on the member name. Generated per-method callbacks (`say_hello/3`) come
+   later, as macros that expand to `handle_method/4` clauses. See
+   [stage 4](#stage-4--generated-callbacks).
+2. **Process model.** One process per exported object. A server process
+   therefore has exactly one object path, and its state is the object's state.
+   The service process only dispatches; it never runs application code.
+3. **Naming.** The contract module is `DBus.Interface`. `DBus.Schema`, `node`,
+   `import from`, `callback`, `getter` and `setter` are removed.
+4. **Standard interfaces.** `Introspectable`, `Peer`, `Properties` and
+   `ObjectManager` are implemented in ex_dbus. ex_dbus uses erlang-dbus for the
+   connection, authentication, marshalling and message transport only, and does
+   not depend on any erlang-dbus implementation of those interfaces.
+
+## Server callbacks
+
+```elixir
+@callback init(args :: term()) :: {:ok, state} | {:stop, reason :: term()}
+
+@callback handle_method(member :: String.t(), args :: [term()], DBus.Call.t(), state) ::
+            {:reply, values :: [term()], state}
+            | {:noreply, state}
+            | {:error, name :: String.t(), message :: String.t(), state}
+
+@callback handle_get(property :: String.t(), DBus.Call.t(), state) ::
+            {:reply, value :: term(), state}
+            | {:error, name :: String.t(), message :: String.t(), state}
+
+@callback handle_set(property :: String.t(), value :: term(), DBus.Call.t(), state) ::
+            {:ok, state}
+            | {:error, name :: String.t(), message :: String.t(), state}
+
+@callback handle_info(msg :: term(), state) :: {:noreply, state} | {:stop, reason, state}
+```
+
+- `args` is always a list, one element per `:in` argument. `values` is always a
+  list, one element per `:out` argument.
+- `DBus.Call` carries the sender's unique name, the object path, the interface,
+  the member and the raw message. When a server implements two interfaces that
+  share a member name, `call.interface` tells them apart.
+- `{:noreply, state}` defers the reply. `DBus.Server.reply(call, values)` and
+  `DBus.Server.reply_error(call, name, message)` send it later, from any
+  process.
+- A raised `DBus.Error.*` exception becomes an error reply with its own name.
+  Any other exception becomes `org.freedesktop.DBus.Error.Failed`.
+- `DBus.Server.emit(interface, signal, args)` is called from the server process
+  and emits from that object's path. The arguments are checked against the
+  contract.
+
+## Features
+
+Each stage is usable on its own. Stage 0 comes first because `next` has no
+tests.
+
+### Stage 0 — Test baseline
+
+- **F0.1** Integration test harness running against a private `dbus-daemon`.
+- **F0.2** A helper that dispatches a call to a server module without a bus.
+
+### Stage 1 — Contract (`DBus.Interface`)
+
+- **F1.1** Interface modules declaring `method`, `property`, `signal` and
+  `annotation`, with no handlers and no paths.
+- **F1.2** Introspection XML generated from the contract.
+- **F1.3** Contract loaded from an introspection XML file
+  (`use DBus.Interface, xml: "priv/org.kde.StatusNotifierItem.xml"`).
+- **F1.4** Property change policy declared in the contract:
+  `emits_changed: true | :invalidates | :const | false`, published as the
+  `org.freedesktop.DBus.Property.EmitsChangedSignal` annotation.
+- **F1.5** Contracts for the standard interfaces and for `org.freedesktop.DBus`
+  shipped as `DBus.Interface` modules.
+
+### Stage 2 — Server (`DBus.Server`)
+
+- **F2.1** The behaviour above, one process per exported object.
+- **F2.2** Incoming calls validated against the contract before the handler
+  runs: unknown member, wrong signature and access violations are answered by
+  the library.
+- **F2.3** Reply bodies typed from the contract. Handlers never state types.
+- **F2.4** `DBus.Call`, deferred replies, and the error mapping described
+  above.
+- **F2.5** Signal emission validated against the contract.
+- **F2.6** `PropertiesChanged` emitted automatically after a successful `Set`,
+  according to the property's policy, plus
+  `DBus.Server.properties_changed(interface, names)` for changes that start
+  inside the application.
+- **F2.7** Compile-time warning when a method or property of a declared
+  interface has no matching handler clause.
+
+### Stage 3 — Service (`DBus.Service`)
+
+- **F3.1** Declarative `object path, server, args`. The service supervises its
+  servers and dispatches to them.
+- **F3.2** `Introspectable`, `Peer` and `Properties` served by the library for
+  every exported object. `GetAll` calls `handle_get/3` once per readable
+  property.
+- **F3.3** Name ownership. Objects are exported first and the name is requested
+  last. `RequestName` flags are options. An `in_queue` reply is reported as
+  such, not as success. `NameLost` and `NameAcquired` reach the application
+  through a callback, with a policy option (`:stop` or `:wait`).
+- **F3.4** The name is optional, for services reached by their unique name.
+- **F3.5** Runtime `DBus.Service.export/4` returning a reference, and
+  `unexport/2`.
+- **F3.6** Subtree servers: one server answering for a path and everything
+  below it. This replaces `DBus.Router`.
+- **F3.7** `ObjectManager` as an opt-in on a path, with `InterfacesAdded` and
+  `InterfacesRemoved` emitted on export and unexport.
+
+### Stage 4 — Generated callbacks
+
+- **F4.1** `DBus.Interface` generates a behaviour from the contract: one
+  callback per method (`say_hello(name, call, state)`), and one getter and
+  setter per property.
+- **F4.2** `use DBus.Server, interfaces: [...], callbacks: :generated` adds
+  those behaviours and generates the `handle_method/4`, `handle_get/3` and
+  `handle_set/4` clauses that call them. The generic callbacks stay available
+  and are what the generated code is built on.
+- **F4.3** Missing implementations are reported by the compiler's behaviour
+  check, which supersedes F2.7 for servers using this mode.
+
+Naming rule for F4.1 (CamelCase member to snake_case function, and how
+collisions between interfaces are resolved) is still to be specified.
+
+### Stage 5 — Client reuse
+
+- **F5.1** A typed proxy generated from the same `DBus.Interface`.
+- **F5.2** Signal subscription through the proxy, including the match rule.
+- **F5.3** `DBus.Interfaces.Properties` split into contract (F1.5), server
+  implementation (F3.2) and proxy. The RPC-forwarding code currently in that
+  module becomes the proxy.
+
+### Stage 6 — Migration
+
+- **F6.1** Tray-icon example ported to the three layers.
+- **F6.2** `DBus.Schema`, `DBus.Router`, `DBus.DOM.*` handler slots,
+  `replace_interface` and the `{:call, pid, atom}` handle removed.
+- **F6.3** Guides and module documentation for the three layers.
+
+## Motivation: state of `next`
+
+- `DBus.Schema` mixes the interface contract, the object paths and handler
+  captures in one compile-time tree.
+- `DBus.Service` is a behaviour, the name owner, the schema holder, the object
+  registry and the process every handler runs in.
+- Three handler mechanisms coexist: the schema `callback`, the `Router`
+  protocol with `:skip`, and `register_object(path, pid)`, which forwards the
+  raw message and leaves the reply to the receiving process.
+- Server-side properties do not work. `getter`, `setter` and
+  `Router.get_property/set_property` have no caller, and
+  `DBus.Interfaces.Properties` forwards `Get` and `Set` by RPC to a
+  `destination` the service context never sets.
+- There is no signal emission from a service, no `PropertiesChanged`, no
+  `ObjectManager` and no `NameLost` handling.
+- Handlers return `{:ok, [:string], ["Hello"]}`, repeating types the contract
+  already declares, and receive their arguments bare or as a tuple depending on
+  arity.
+
+## Prior art
+
+Surveyed on 2026-12-18 from upstream documentation and source.
+
+| Library | Relevant design | Taken from it |
+|---|---|---|
+| dasbus (Python) | `InterfaceTemplate(implementation)`: a D-Bus-facing class delegating to a plain object | Contract separate from implementation |
+| QtDBus | Adaptor attached to a QObject; `registerObject`, then `registerService` | Several interfaces on one implementation |
+| sd-bus | vtable plus `userdata`; fallback vtable, node enumerator and object manager as separate opt-ins | F3.6 and F3.7 as independent opt-ins |
+| GDBus | `g_bus_own_name` with bus-acquired, name-acquired and name-lost callbacks; arguments validated before the handler | F2.2, F3.3 |
+| zbus (Rust) | Builder requests the name after `serve_at`; `emits_changed_signal` policy; proxy from the same interface | F1.4, F3.3, F5.1 |
+| python-sdbus | The same class is server and client proxy; automatic `PropertiesChanged` | F2.6, F5.1 |
+| grpc-elixir | `GRPC.Service`, `GRPC.Server, service:`, `GRPC.Stub`, `GRPC.Endpoint` | Layering and naming; F4 |
+| rebus (Elixir, 0.4.0) | `Interface.new!` data, `use Rebus.Object` GenServer behaviour, `Service.export` returning a reference; no client proxy | Callback shapes in F2.1 |
+
+Three points recur across them. Contract, implementation and placement are
+separate, and the object path is never part of the contract. Objects are
+exported before the name is requested. The property change policy is declared
+in the contract and applied automatically on `Set`.
