@@ -4,8 +4,9 @@
 part of the story [#52](https://github.com/jeanparpaillon/erlang-dbus/issues/52)
 **Repositories:** ex_dbus, and one task in erlang-dbus
 ([plan](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/plans/server-methods.md))
-**State:** agreed on 2026-12-18, not yet implemented. Baseline: ex_dbus `next` at `1afc9a7`,
-erlang-dbus `next` at `f91b1dc`
+**State:** agreed on 2026-12-18. Task 8.1 of §9 is implemented: the pin, §3.1,
+its part of §3.9, and the harness of §6. Baseline, which §2 describes: ex_dbus
+`next` at `1afc9a7`, erlang-dbus `next` at `f91b1dc`
 
 This is the design of the first server feature of
 [the API design](api-design.md): an interface declared once, implemented in a

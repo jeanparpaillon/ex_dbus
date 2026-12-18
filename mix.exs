@@ -7,7 +7,7 @@ defmodule DBus.MixProject do
     [
       app: :ex_dbus,
       version: "0.1.4",
-      elixir: ">= 1.11.3",
+      elixir: "~> 1.18",
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       source_url: @source_url,
@@ -15,6 +15,8 @@ defmodule DBus.MixProject do
       package: package(),
       deps: deps(),
       dialyzer: [
+        # CI runs Dialyzer in the test environment, which compiles test/support.
+        plt_add_apps: [:ex_unit],
         plt_local_path: "priv/plts",
         plt_core_path: "priv/plts"
       ],
@@ -32,7 +34,6 @@ defmodule DBus.MixProject do
     ]
   end
 
-  defp elixirc_paths(:dev), do: ["lib", "examples"]
   defp elixirc_paths(:test), do: ["lib", "test/support"]
   defp elixirc_paths(_), do: ["lib"]
 

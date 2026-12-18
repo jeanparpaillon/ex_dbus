@@ -1,6 +1,30 @@
 # ex_dbus
 Elixir DBus project
 
+## Status
+
+The server side is being rewritten on
+[erlang-dbus](https://github.com/jeanparpaillon/erlang-dbus) 1.0: see
+[the API design](docs/api-design.md) and
+[the design of method calls](docs/method-calls.md). Until it is there, this
+branch connects to a bus, requests names and adds match rules, and has no
+`DBus.Service` to serve an object with.
+
+`examples/dbus_tray_icon` is written for the previous API. It is not compiled,
+and does not work, until it is ported
+([#58](https://github.com/jeanparpaillon/erlang-dbus/issues/58)).
+
+## Tests
+
+```sh
+dbus-run-session -- mix test
+```
+
+The tests that cross a bus are excluded, with a warning, when
+`DBUS_SESSION_BUS_ADDRESS` is not set. When `CI` is set, the run fails instead.
+
+## Tray icons on Ubuntu
+
 To enable DBUS StatusNotifierItem and DBUS Menu in Ubuntu:
 1. sudo apt install libappindicator3-1
 2. sudo apt install gnome-shell-extension-appindicator

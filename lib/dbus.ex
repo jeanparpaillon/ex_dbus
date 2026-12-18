@@ -1,15 +1,35 @@
 defmodule DBus do
   @moduledoc """
-  This module holds the D-Bus proxy.
+  The connection to a D-Bus bus: the entry point of this library.
 
-  Connection to a D-Bus bus is the main application entry point for interacting
-  with the bus.
+  `start_link/2` starts a supervisor with two processes: the connection
+  (`DBus.Connection`), and the proxy of the bus itself (`DBus.Bus`), through
+  which names are requested and match rules added. Put it in a supervision
+  tree, ahead of what uses the bus:
+
+      children = [
+        {DBus, [:session]}
+      ]
+
+  The other processes find the two by the address they were started with:
+
+      conn = DBus.get_conn(:session)
+      bus = DBus.get_proxy(:session)
+
+  When the connection is lost, both are started again, under new pids. Names,
+  exports and match rules go with the connection.
+
+  It is `:dbus`, of erlang-dbus, for Elixir.
   """
-  alias :dbus_address, as: Address
-  alias DBus.Bus
-  alias DBus.Connection
 
-  # Bus address, for instance from DBUS_SYSTEM_BUS env var
+  @typedoc """
+  The bus to connect to.
+
+  `:system` and `:session` are the two well-known buses, at the address the
+  environment gives (`DBUS_SYSTEM_BUS_ADDRESS`, `DBUS_SESSION_BUS_ADDRESS`) or
+  else at the default one. Any other bus is given by its address, such as
+  `"unix:path=/run/user/1000/bus"`.
+  """
   @type address() ::
           :system
           | :session
@@ -17,6 +37,11 @@ defmodule DBus do
 
   @type opt() :: {:auth_ctx, map()}
 
+  @doc """
+  The specification that starts a bus under a supervisor.
+
+  The argument is the list of those of `start_link/2`: `{DBus, [:session]}`.
+  """
   def child_spec(args) do
     %{
       id: __MODULE__,
@@ -24,101 +49,47 @@ defmodule DBus do
     }
   end
 
+  @doc """
+  Connect to a bus, with no option. See `start_link/2`.
+  """
+  @spec start_link(address()) :: Supervisor.on_start()
+  defdelegate start_link(address), to: :dbus
+
+  @doc """
+  Connect to a bus.
+
+  When it returns, the connection is authenticated and has its unique name. One
+  connection can be started per address: a second one gets
+  `{:error, {:already_started, pid}}`.
+  """
   @spec start_link(address(), [opt()]) :: Supervisor.on_start()
-  def start_link(address, options \\ []) do
-    sup_ref = sup_ref(address)
-    conn_ref = conn_ref(address)
-    proxy_ref = proxy_ref(address)
+  defdelegate start_link(address, options), to: :dbus
 
-    address
-    |> resolve_address()
-    |> Address.parse()
-    |> case do
-      {:ok, addresses} ->
-        connection_args = [
-          addresses,
-          [{:server_ref, {:local, conn_ref}} | options]
-        ]
+  @doc """
+  The connection to a bus, or `nil` when there is none at the moment.
 
-        proxy_args = [nil, conn_ref, {:local, proxy_ref}]
-
-        Supervisor.start_link(
-          [
-            {Connection, connection_args},
-            {Bus, proxy_args}
-          ],
-          strategy: :rest_for_one,
-          name: sup_ref
-        )
-
-      {:error, reason} ->
-        {:error, reason}
-    end
-  end
-
+  The pid is that of the present connection. Ask for it again rather than keep
+  it across a restart.
+  """
   @spec get_conn(address()) :: pid() | nil
-  def get_conn(address) do
-    address |> get_child(Connection)
-  end
+  def get_conn(address), do: address |> :dbus.get_conn() |> pid_or_nil()
 
+  @doc """
+  The proxy of a bus, which the functions of `DBus.Bus` take, or `nil` when
+  there is none at the moment.
+  """
   @spec get_proxy(address()) :: pid() | nil
-  def get_proxy(address) do
-    address |> get_child(Bus)
-  end
+  def get_proxy(address), do: address |> :dbus.get_proxy() |> pid_or_nil()
 
+  @doc """
+  Close the connection to a bus.
+  """
   @spec stop(address()) :: :ok
-  def stop(address) do
-    Supervisor.stop(sup_ref(address))
-  end
+  defdelegate stop(address), to: :dbus
 
-  #
-  # Priv
-  #
-  defp base_name(:system), do: "dbus_system"
-  defp base_name(:session), do: "dbus_session"
-  defp base_name(address) when is_binary(address), do: address
-
-  defp sup_ref(address), do: :"#{base_name(address)}_sup"
-
-  defp proxy_ref(address), do: :"#{base_name(address)}_proxy"
-
-  defp conn_ref(address), do: :"#{base_name(address)}_conn"
-
-  defp resolve_address(:system) do
-    # As of https://dbus.freedesktop.org/doc/dbus-specification.html#message-bus-overview
-    # If the environment variable is not set, fall back to the default system bus socket.
-    System.get_env("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/var/run/dbus/system_bus_socket")
-  end
-
-  defp resolve_address(:session) do
-    case System.get_env("DBUS_SESSION_BUS_ADDRESS") do
-      nil ->
-        {:ok, uid} = :dbus_auth.detect_uid()
-        "unix:path=/run/user/#{uid}/bus"
-
-      addr ->
-        addr
-    end
-  end
-
-  defp resolve_address(address) when is_binary(address) do
-    address
-  end
-
-  # Child ids are the child_spec ids of `DBus.Connection` and `DBus.Bus`, as
-  # started by `start_link/2`. Returns nil when the child is restarting or the
-  # supervisor is not running.
-  @spec get_child(address(), atom()) :: pid() | nil
-  defp get_child(address, id) do
-    address
-    |> sup_ref()
-    |> Supervisor.which_children()
-    |> Enum.find_value(fn
-      {^id, child, _type, _modules} when is_pid(child) -> child
-      _ -> nil
-    end)
-  catch
-    :exit, _reason ->
-      nil
-  end
+  # `:dbus` tells a bus that is not started, `:undefined`, from one whose
+  # process is `:restarting`. A caller can do no more with the one than with
+  # the other: there is nothing to talk to.
+  defp pid_or_nil(pid) when is_pid(pid), do: pid
+  defp pid_or_nil(_none), do: nil
 end
