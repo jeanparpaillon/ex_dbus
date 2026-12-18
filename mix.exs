@@ -62,7 +62,21 @@ defmodule DBus.MixProject do
   defp docs do
     [
       main: "readme",
-      extras: ["README.md"]
+      extras: ["README.md"],
+      groups_for_modules: [
+        Contract: [DBus.Interface, DBus.Interface.Arg, DBus.Interface.Method],
+        Server: [DBus.Server, DBus.Call, DBus.Server.Testing],
+        Errors: [~r/^DBus\.Error/],
+        Service: [DBus.Service],
+        "Bus and messages": [
+          DBus,
+          DBus.Bus,
+          DBus.Connection,
+          DBus.Message,
+          DBus.Proxy,
+          DBus.RPC
+        ]
+      ]
     ]
   end
 end

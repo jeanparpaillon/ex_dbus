@@ -3,10 +3,8 @@
 **Feature:** [#2](https://github.com/jeanparpaillon/ex_dbus/issues/2),
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repositories:** ex_dbus, and one task in erlang-dbus
-([plan](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/plans/server-methods.md))
-**State:** agreed on 2026-12-18. Tasks 8.1 to 8.6 of §9 are implemented: all of
-§3, and the tests of §6. Baseline, which §2 describes: ex_dbus
-`next` at `1afc9a7`, erlang-dbus `next` at `f91b1dc`
+**State:** agreed on 2026-12-18, and implemented. Baseline, which §2
+describes: ex_dbus `next` at `1afc9a7`, erlang-dbus `next` at `f91b1dc`
 
 This is the design of the first server feature of
 [the API design](api-design.md): an interface declared once, implemented in a
@@ -51,7 +49,7 @@ children = [
 ]
 ```
 
-With that running:
+It is `examples/hello.exs`, and the README shows it. With that running:
 
 - `dbus-send`, `busctl` or `gdbus` calling `SayHello` gets its reply;
 - a call to an unknown path, interface or member, or with the wrong
@@ -68,7 +66,7 @@ Out of scope, each with its owner:
 | `org.freedesktop.DBus.Introspectable`, annotations, the paths above an object | [#3](https://github.com/jeanparpaillon/ex_dbus/issues/3) |
 | `signal`, `DBus.Server.emit/3` | [#5](https://github.com/jeanparpaillon/ex_dbus/issues/5), on [erlang-dbus#49](https://github.com/jeanparpaillon/erlang-dbus/issues/49) |
 | `RequestName` flags, `NameLost`, releasing the name, a service without a name | [#6](https://github.com/jeanparpaillon/ex_dbus/issues/6) |
-| `org.freedesktop.DBus.Peer` | [erlang-dbus#51](https://github.com/jeanparpaillon/erlang-dbus/issues/51) |
+| `org.freedesktop.DBus.Peer` | The connection answers it, on any path: [erlang-dbus#51](https://github.com/jeanparpaillon/erlang-dbus/issues/51) |
 | The tray-icon example on this API | [#7](https://github.com/jeanparpaillon/ex_dbus/issues/7) |
 | Objects added at run time, subtrees, `ObjectManager`, generated callbacks | *Later* in the story |
 
@@ -492,7 +490,7 @@ case template for the tests that cross a bus:
 Without one, the `:bus` tests are excluded and a warning says so, **except
 when `CI` is set: then the run fails.** A green run in CI is a run that
 crossed the bus. CI runs `dbus-run-session -- mix test`. The same rule holds
-for the one test that needs `dbus-send`.
+for the tests that need `dbus-send`.
 
 **Without a bus (F0.2).** `DBus.Server.Testing.call(module, state, member,
 args, opts \\ [])` runs the lookup and the handler of a server module on a
@@ -513,6 +511,7 @@ could send raise. The options are `interface:`, `path:`, `sender:` and
 | `test/dbus/server_test.exs` | a server started alone answers a client; a flagged call is not answered; a deferred call is answered from another process; a second server on the path does not start; descriptors of a refused call are closed |
 | `test/dbus/service_compile_test.exs` | each refusal of a service that does not compile |
 | `test/dbus/service_test.exs` | the *Done when* of #2, below; a name that is taken; a server restarted after a crash answers again |
+| `test/example_test.exs` | the README shows `examples/hello.exs`, and its two commands, run as they are written, start it and call it |
 
 The *Done when* of #2, one test each in `service_test.exs`:
 

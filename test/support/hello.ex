@@ -1,4 +1,6 @@
-# The example of the documentation, for the tests of every layer.
+# The contract and the server of `examples/hello.exs`, for the tests of every
+# layer. That file is a script, which starts a service: `test/example_test.exs`
+# runs it. These are compiled with the library, so that Dialyzer sees them.
 
 defmodule Hello.Interface do
   @moduledoc false

@@ -1,35 +1,214 @@
 # ex_dbus
-Elixir DBus project
+
+D-Bus for Elixir. An application declares an interface in one module,
+implements it in another, and publishes it on a bus under a name: any D-Bus
+client can then call it, whatever it is written in.
+
+It stands on [erlang-dbus](https://github.com/jeanparpaillon/erlang-dbus), a
+native implementation of the protocol: there is no binding to `libdbus`.
 
 ## Status
 
-The server side is being rewritten on
-[erlang-dbus](https://github.com/jeanparpaillon/erlang-dbus) 1.0: see
-[the API design](docs/api-design.md) and
-[the design of method calls](docs/method-calls.md). This branch declares
-interfaces (`DBus.Interface`), serves objects that implement their methods
-(`DBus.Server`) and publishes them under a name (`DBus.Service`). Properties,
-signals and introspection are still to come.
+This is a rewrite in progress. Serving methods works, and is what this page
+shows. The [last section on serving](#not-there-yet) says what is missing.
 
-`examples/dbus_tray_icon` is written for the previous API. It is not compiled,
-and does not work, until it is ported
-([#7](https://github.com/jeanparpaillon/ex_dbus/issues/7)).
+It is not on Hex: the `ex_dbus` 0.1 found there is the previous API, which has
+nothing in common with this one.
 
-## Tests
+## Installation
+
+It needs Elixir 1.18 or later, OTP 27 or later, and a C compiler.
+
+```elixir
+def deps do
+  [
+    {:ex_dbus, github: "jeanparpaillon/ex_dbus", branch: "next"}
+  ]
+end
+```
+
+For `mix format` to keep the declarations below without parentheses, add
+`import_deps: [:ex_dbus]` to the `.formatter.exs` of the project.
+
+## Serving an object
+
+It takes three modules. The **contract** is the interface: its methods, with
+the types of their arguments as D-Bus writes them.
+
+```elixir
+defmodule Hello.Interface do
+  use DBus.Interface, name: "org.example.Hello"
+
+  method "SayHello" do
+    arg "name", "s", :in
+    arg "message", "s", :out
+  end
+end
+```
+
+The **server** implements it. It is a process that serves one object path, and
+has a state, as a `GenServer` does. A handler gets the arguments as a list, and
+returns the values of the reply as another.
+
+```elixir
+defmodule Hello.Server do
+  use DBus.Server, interfaces: [Hello.Interface]
+
+  @impl true
+  def init(opts), do: {:ok, %{greeting: Keyword.get(opts, :greeting, "Hello")}}
+
+  @impl true
+  def handle_method("SayHello", [name], _call, state) do
+    {:reply, ["#{state.greeting} #{name}"], state}
+  end
+end
+```
+
+The **service** lists the objects, each with its path, its server and the
+argument of `init/1`, and the name they are published under.
+
+```elixir
+defmodule Hello.Service do
+  use DBus.Service, name: "org.example.Hello"
+
+  object "/org/example/Hello", Hello.Server, greeting: "Hi"
+end
+```
+
+The service goes in the supervision tree of the application, after the bus:
+
+```elixir
+children = [
+  {DBus, [:session]},
+  {Hello.Service, bus: :session}
+]
+
+{:ok, _supervisor} = Supervisor.start_link(children, strategy: :one_for_one)
+```
+
+These four blocks are
+[`examples/hello.exs`](https://github.com/jeanparpaillon/ex_dbus/blob/next/examples/hello.exs).
+From a clone of this repository:
+
+```sh
+mix run --no-halt examples/hello.exs
+```
+
+In another terminal of the same session:
+
+```sh
+dbus-send --session --print-reply --dest=org.example.Hello \
+  /org/example/Hello org.example.Hello.SayHello string:Ada
+```
+
+It prints the reply, which ends with `string "Hi Ada"`.
+
+A handler that takes its time delays the calls to its object only. A server that
+crashes is started again without the others. When the connection is lost, the
+service stops, and its supervisor starts it again on the new one. See
+`DBus.Service` for what can stop a service, or keep it from starting.
+
+### Who answers what
+
+A handler only sees a call that fits the contract. The others are answered for
+it, and the object goes on serving.
+
+| The call | The caller gets | Answered by |
+|---|---|---|
+| is to a name that nobody owns | `ServiceUnknown` | the bus |
+| is to a path that nobody serves | `UnknownObject` | the connection |
+| is to `org.freedesktop.DBus.Peer` (`Ping`, `GetMachineId`) | its reply | the connection |
+| names an interface the object does not have | `UnknownInterface` | the server |
+| names a method the interface does not have | `UnknownMethod` | the server |
+| names no interface, and several of the object have the method | `UnknownMethod` | the server |
+| has arguments of other types than the contract | `InvalidArgs` | the server |
+| fits the contract | what the handler answers | the handler |
+| fits it, and the handler raises an exception | `Failed`, and the exception is logged | the server |
+| fits it, and the handler returns values that do not | `Failed`, and the reason is logged | the server |
+
+These errors are all named `org.freedesktop.DBus.Error.` and the name above.
+
+### Errors
+
+A handler refuses a call by returning an error, a name and a text, or by raising
+a `DBus.Error`. The caller gets the same thing.
+
+```elixir
+def handle_method("SayHello", [""], _call, state) do
+  {:error, "org.example.Hello.Error.NoName", "Say hello to whom?", state}
+end
+
+def handle_method("SayHello", [name], _call, _state) when byte_size(name) > 100 do
+  raise DBus.Error.InvalidArgs, message: "This name is too long"
+end
+```
+
+`use DBus.Error, name: "org.example.Hello.Error.NoName"` makes an exception
+module of a name. An exception leaves the state of the server as it was before
+the call.
+
+### Answering later
+
+A handler that cannot answer at once returns `{:noreply, state}`. Any process
+that has the call answers it, with `DBus.Server.reply/2` or
+`DBus.Server.reply_error/3`. Meanwhile the object takes other calls.
+
+```elixir
+def handle_method("SayHello", [name], call, state) do
+  Task.start(fn -> DBus.Server.reply(call, [slow_greeting(name)]) end)
+  {:noreply, state}
+end
+```
+
+Nothing keeps track of these calls: if nobody answers, the caller waits for its
+own timeout.
+
+### Testing a server
+
+`DBus.Server.Testing.call/5` runs a handler with a given state, and needs no bus.
+The call is checked against the contract as a real one is.
+
+```elixir
+test "greets" do
+  assert {:reply, ["Hi Ada"], _state} =
+           DBus.Server.Testing.call(Hello.Server, %{greeting: "Hi"}, "SayHello", ["Ada"])
+end
+```
+
+### Not there yet
+
+| What | Issue |
+|---|---|
+| Introspection: `busctl introspect` and D-Feet do not see the methods, while `dbus-send` and `busctl call` do call them | [#3](https://github.com/jeanparpaillon/ex_dbus/issues/3) |
+| Properties | [#4](https://github.com/jeanparpaillon/ex_dbus/issues/4) |
+| Signals sent by a server | [#5](https://github.com/jeanparpaillon/ex_dbus/issues/5) |
+| Releasing the name, and knowing that it was lost | [#6](https://github.com/jeanparpaillon/ex_dbus/issues/6) |
+| Calling the service of another program through its contract | [#8](https://github.com/jeanparpaillon/ex_dbus/issues/8) |
+| Receiving the signals of another program | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
+
+The design is in [the API design](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md) and
+[the design of method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md).
+
+## Running the tests
 
 ```sh
 dbus-run-session -- mix test
 ```
 
 The tests that cross a bus are excluded, with a warning, when
-`DBUS_SESSION_BUS_ADDRESS` is not set. When `CI` is set, the run fails instead.
+`DBUS_SESSION_BUS_ADDRESS` is not set, and those that call `dbus-send` when it is
+not installed. When `CI` is set, the run fails instead.
 
-## Tray icons on Ubuntu
+## Tray icons
 
-To enable DBUS StatusNotifierItem and DBUS Menu in Ubuntu:
-1. sudo apt install libappindicator3-1
-2. sudo apt install gnome-shell-extension-appindicator
-3. restart shell/session
+`examples/dbus_tray_icon` is written for the previous API. It is not compiled,
+and does not work, until it is ported ([#7](https://github.com/jeanparpaillon/ex_dbus/issues/7)).
+
+To enable StatusNotifierItem and DBusMenu on Ubuntu:
+
+1. `sudo apt install libappindicator3-1`
+2. `sudo apt install gnome-shell-extension-appindicator`
+3. restart the session
 
 ## License
 
