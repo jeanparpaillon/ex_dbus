@@ -55,7 +55,7 @@ defmodule DBus.MixProject do
       maintainers: ["Mihai Potra"],
       licenses: ["Apache-2.0"],
       links: %{"GitHub" => @source_url},
-      files: ~w(lib LICENSE.md mix.exs README.md)
+      files: ~w(lib .formatter.exs LICENSE.md mix.exs README.md)
     ]
   end
 

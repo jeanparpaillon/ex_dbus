@@ -8,7 +8,7 @@ The server side is being rewritten on
 [the API design](docs/api-design.md) and
 [the design of method calls](docs/method-calls.md). Until it is there, this
 branch connects to a bus, requests names, adds match rules, builds and reads
-messages (`DBus.Message`), and has no
+messages (`DBus.Message`), declares interfaces (`DBus.Interface`), and has no
 `DBus.Service` to serve an object with.
 
 `examples/dbus_tray_icon` is written for the previous API. It is not compiled,

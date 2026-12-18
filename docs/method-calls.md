@@ -4,8 +4,8 @@
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repositories:** ex_dbus, and one task in erlang-dbus
 ([plan](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/plans/server-methods.md))
-**State:** agreed on 2026-12-18. Tasks 8.1 and 8.2 of §9 are implemented: §3.1,
-§3.2, §3.9, and the harness of §6. Baseline, which §2 describes: ex_dbus
+**State:** agreed on 2026-12-18. Tasks 8.1 to 8.3 of §9 are implemented: §3.1 to
+§3.3, §3.9, and the harness of §6. Baseline, which §2 describes: ex_dbus
 `next` at `1afc9a7`, erlang-dbus `next` at `f91b1dc`
 
 This is the design of the first server feature of
@@ -174,14 +174,17 @@ The module holds data and no behaviour: no path, no handler. `method` and
 - `Hello.Interface.__dbus_interface__/0` returns a `%DBus.Interface{name:,
   methods:}`, where each method is a `%DBus.Interface.Method{name:, in:,
   out:}` and each argument a `%DBus.Interface.Arg{name:, type:}`. The method
-  also carries its two signatures, written (`"s"`) and parsed (`[:string]`),
-  computed at compile time.
+  also carries its two signatures, written (`in_signature`, `out_signature`:
+  `"s"`) and parsed (`in_types`, `out_types`: `[:string]`), computed at
+  compile time.
 - `DBus.Interface.fetch_method(module, member)` returns `{:ok, method}` or
   `:error`.
 - **Refused at compile time**, with the file and line of the declaration: a
   type that is not exactly one complete type (`"ss"`, `""`, `"a"`), a
   direction that is neither `:in` nor `:out`, and a member declared twice. A
-  contract has no overloading: one member, one signature.
+  contract has no overloading: one member, one signature. So are a name that
+  is missing or is not a string, an `arg` outside of a method, a method
+  inside another, and arguments whose signature passes 255 bytes.
 - Interface and member names are not checked against "Valid Names" of the
   specification: erlang-dbus exports no check for them. A name the bus would
   refuse is never called.
