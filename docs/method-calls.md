@@ -1,7 +1,7 @@
 # Method calls: a contract, a server, a service
 
-**Feature:** [#53](https://github.com/jeanparpaillon/erlang-dbus/issues/53),
-part of the story [#52](https://github.com/jeanparpaillon/erlang-dbus/issues/52)
+**Feature:** [#2](https://github.com/jeanparpaillon/ex_dbus/issues/2),
+part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repositories:** ex_dbus, and one task in erlang-dbus
 ([plan](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/plans/server-methods.md))
 **State:** agreed on 2026-12-18. Tasks 8.1 and 8.2 of §9 are implemented: §3.1,
@@ -64,15 +64,15 @@ Out of scope, each with its owner:
 
 | What | Where |
 |---|---|
-| `property`, `handle_get/3`, `handle_set/4`, `org.freedesktop.DBus.Properties` | [#55](https://github.com/jeanparpaillon/erlang-dbus/issues/55) |
-| `org.freedesktop.DBus.Introspectable`, annotations, the paths above an object | [#54](https://github.com/jeanparpaillon/erlang-dbus/issues/54) |
-| `signal`, `DBus.Server.emit/3` | [#56](https://github.com/jeanparpaillon/erlang-dbus/issues/56), on [#49](https://github.com/jeanparpaillon/erlang-dbus/issues/49) |
-| `RequestName` flags, `NameLost`, releasing the name, a service without a name | [#57](https://github.com/jeanparpaillon/erlang-dbus/issues/57) |
-| `org.freedesktop.DBus.Peer` | erlang-dbus, [#51](https://github.com/jeanparpaillon/erlang-dbus/issues/51) |
-| The tray-icon example on this API | [#58](https://github.com/jeanparpaillon/erlang-dbus/issues/58) |
+| `property`, `handle_get/3`, `handle_set/4`, `org.freedesktop.DBus.Properties` | [#4](https://github.com/jeanparpaillon/ex_dbus/issues/4) |
+| `org.freedesktop.DBus.Introspectable`, annotations, the paths above an object | [#3](https://github.com/jeanparpaillon/ex_dbus/issues/3) |
+| `signal`, `DBus.Server.emit/3` | [#5](https://github.com/jeanparpaillon/ex_dbus/issues/5), on [erlang-dbus#49](https://github.com/jeanparpaillon/erlang-dbus/issues/49) |
+| `RequestName` flags, `NameLost`, releasing the name, a service without a name | [#6](https://github.com/jeanparpaillon/ex_dbus/issues/6) |
+| `org.freedesktop.DBus.Peer` | [erlang-dbus#51](https://github.com/jeanparpaillon/erlang-dbus/issues/51) |
+| The tray-icon example on this API | [#7](https://github.com/jeanparpaillon/ex_dbus/issues/7) |
 | Objects added at run time, subtrees, `ObjectManager`, generated callbacks | *Later* in the story |
 
-Until #54, a served object does not answer `Introspect`: `busctl call`,
+Until #3, a served object does not answer `Introspect`: `busctl call`,
 `dbus-send` and `gdbus call` work, `busctl introspect` and `d-feet` do not.
 
 ## 2. Today
@@ -150,7 +150,7 @@ would have built.
   `dbus_variant` record.
 - **Removed:** the setters that built a message step by step
   (`path/2`, `body/3`…), the `errors` accumulator, the check of a call
-  against a `DBus.Schema`, `signal/3` (it comes back with #56, on
+  against a `DBus.Schema`, `signal/3` (it comes back with #5, on
   erlang-dbus's builder) and the `allow_interactive_authorization` flag,
   which `:dbus_method_call` has no option for.
 
@@ -372,7 +372,7 @@ object behind it. It is the order of GDBus, zbus and QtDBus
 - **The service stops and the connection stays**: the servers stop and
   their exports go. The name stays with the connection, so a caller gets
   `UnknownObject`, not `ServiceUnknown`, until the service is back and gets
-  `:already_owner`. Releasing the name is #57's.
+  `:already_owner`. Releasing the name is #6's.
 
 ### 3.9 What is removed
 
@@ -384,10 +384,10 @@ no compatibility layer.
 | The current `DBus.Service`, `DBus.Bus.ServiceMonitor`, `DBus.Router`, `DBus.Router.Protocol` | the wrappers (8.1): they stand on `DBus.Bus.register_service/3` |
 | `DBus.Schema`, `DBus.Schema.*`, `DBus.DOM.*`, `DBus.XML`, `DBus.Interfaces`, `DBus.Interfaces.*` | `DBus.Message` (8.2): it is their last caller |
 | `DBus.Types` | 8.2: nothing calls it |
-| `examples/` from the compilation of `:dev` | 8.1. The tray-icon files stay in the tree, not compiled, until #58 ports them; `examples/schemas/` goes |
+| `examples/` from the compilation of `:dev` | 8.1. The tray-icon files stay in the tree, not compiled, until #7 ports them; `examples/schemas/` goes |
 
 The introspection XML writer and the `Properties` forwarding code are in the
-history of the repository for #54 and #59 to read. They are written again on
+history of the repository for #3 and #8 to read. They are written again on
 the contract, not adapted.
 
 ## 4. Checked against the model
@@ -420,7 +420,7 @@ the contract, not adapted.
 7. **Failure.** No bus, a refused name, a path already exported: the
    service does not start, with a reason that names the cause. An error
    reply, a raising handler, a flagged call, a lost connection: §3.4 and
-   §3.8. A lost name is #57's.
+   §3.8. A lost name is #6's.
 8. **Tests and docs.** §6. Every module has a `@moduledoc`, and the README
    shows the example of §1.
 
@@ -477,9 +477,9 @@ for the tests of an application.
 | `test/dbus/interface_test.exs` | the struct of a contract; each refusal of §3.3 is a compile error |
 | `test/dbus/server_dispatch_test.exs` | every row of the two tables of §3.4, on `DBus.Server.Dispatch`, without a bus |
 | `test/dbus/server_test.exs` | a server started alone answers a client; a flagged call is not answered; a deferred call is answered from another process; a second server on the path does not start; descriptors of a refused call are closed |
-| `test/dbus/service_test.exs` | the *Done when* of #53, below; a name that is taken; a server restarted after a crash answers again |
+| `test/dbus/service_test.exs` | the *Done when* of #2, below; a name that is taken; a server restarted after a crash answers again |
 
-The *Done when* of #53, one test each in `service_test.exs`:
+The *Done when* of #2, one test each in `service_test.exs`:
 
 - `dbus-send --print-reply` gets the reply of `SayHello`;
 - a call to an unknown method, then to an unknown path, each get their
@@ -503,7 +503,7 @@ for Elixir `~> 1.18`, the oldest version CI runs.
    supervision. The rule the decision was written for holds: no application
    code runs in a process shared between objects.
 2. **A call with no `INTERFACE`** is not in the design. §3.4 decides it.
-3. **The old modules go now**, not in stage 6 (F6.2): §3.9. #58 is left with
+3. **The old modules go now**, not in stage 6 (F6.2): §3.9. #7 is left with
    porting the example.
 4. **`DBus.Message` loses its step-by-step setters.** Decision 7 makes it a
    wrapper, and erlang-dbus's builders take their fields at once.
@@ -518,7 +518,7 @@ The questions this plan left open, as answered on 2026-12-18.
    and `(ss)` is in what erlang-dbus hands to any serving process, so it is
    resolved there and not from ex_dbus's contract.
 2. **Every old module is removed in this feature** (§3.9), and the
-   tray-icon example stays in the tree, uncompiled, until #58.
+   tray-icon example stays in the tree, uncompiled, until #7.
 3. **A handler that raises keeps its object alive**, with the state it had
    before the call. The caller reads a fixed text and the exception goes to
    the log. Answering `Failed` and letting the server restart with a new
@@ -528,12 +528,12 @@ The questions this plan left open, as answered on 2026-12-18.
    list is not taken.
 5. **The name is asked with `do_not_queue` and never released** in this
    feature. Releasing it needs `dbus_bus:release_name/2`, which erlang-dbus
-   does not have: both are #57's.
+   does not have: both are #6's.
 6. **A lost connection stops the service**, and its supervisor starts it
-   again. Nothing waits for a bus that is slow to come back; #57 looks at
+   again. Nothing waits for a bus that is slow to come back; #6 looks at
    waiting.
 7. **One workstream, `8 — ex_dbus: server API`**, for every ex_dbus feature
-   of the story (#53 to #58), with one skill.
+   of the story (#2 to #7), with one skill.
 8. **Decision 2 and F3.1 of the API design are reworded in task 8.6**, with
    the service, as §7 says.
 
@@ -550,8 +550,8 @@ workstream 7. Each ex_dbus task leaves `next` passing the checks of §6.
 | 8.3 | A module declares an interface and its methods: `DBus.Interface` (§3.3), `interface_test.exs` | 8.2 |
 | 8.4 | A server answers the calls of its contract, and refuses the others: `DBus.Server`, `DBus.Call`, `{:reply, values, state}`, the lookup table, descriptors, `DBus.Server.Testing` (§3.4, §3.5) | 8.3 |
 | 8.5 | A handler returns or raises an error, or answers later: `{:error, …}`, `DBus.Error`, `{:noreply, state}`, `reply/2`, `reply_error/3` (§3.4, §3.6) | 8.4 |
-| 8.6 | A service publishes its servers under a name: `DBus.Service` (§3.7, §3.8), `service_test.exs` with the *Done when* of #53, Decision 2 and F3.1 reworded | 8.5 |
-| 8.7 | The README and the module docs show the three layers on the example of §1, which the tests compile; #53 is closed | 8.6 |
+| 8.6 | A service publishes its servers under a name: `DBus.Service` (§3.7, §3.8), `service_test.exs` with the *Done when* of #2, Decision 2 and F3.1 reworded | 8.5 |
+| 8.7 | The README and the module docs show the three layers on the example of §1, which the tests compile; #2 is closed | 8.6 |
 
 7.7 and 8.1 can be done at the same time. 8.3 needs 8.2 only for the
 parsing of a signature, and can start once 8.1 is merged if that helper is

@@ -3,7 +3,7 @@
 Status: agreed design, not yet implemented. Decided on 2026-12-18.
 Baseline: ex_dbus `next` at `8274f07`, erlang-dbus `next` at `beed842`.
 Tracked as the story
-[erlang-dbus#52](https://github.com/jeanparpaillon/erlang-dbus/issues/52),
+[#1](https://github.com/jeanparpaillon/ex_dbus/issues/1),
 whose features are cut by outcome and cite the feature numbers below.
 
 This document describes how an application exposes objects on D-Bus with
@@ -48,9 +48,9 @@ Three such prerequisites are open in erlang-dbus's tracker:
 
 | Issue | Provides | Needed by |
 |---|---|---|
-| [#50](https://github.com/jeanparpaillon/erlang-dbus/issues/50) | A call delivered to the one process serving its path; `UnknownObject` and `UnknownMethod` replied otherwise | Every server feature |
-| [#49](https://github.com/jeanparpaillon/erlang-dbus/issues/49) | Building and emitting a signal | F2.5, F2.6, F3.7 |
-| [#51](https://github.com/jeanparpaillon/erlang-dbus/issues/51) | `Peer`, answered on any path. The issue also lists the three other standard interfaces, which are ex_dbus's: it is to be narrowed | Tools that probe a service (`busctl`, `d-feet`) |
+| [erlang-dbus#50](https://github.com/jeanparpaillon/erlang-dbus/issues/50) | A call delivered to the one process serving its path; `UnknownObject` and `UnknownMethod` replied otherwise | Every server feature |
+| [erlang-dbus#49](https://github.com/jeanparpaillon/erlang-dbus/issues/49) | Building and emitting a signal | F2.5, F2.6, F3.7 |
+| [erlang-dbus#51](https://github.com/jeanparpaillon/erlang-dbus/issues/51) | `Peer`, answered on any path. The issue also lists the three other standard interfaces, which are ex_dbus's: it is to be narrowed | Tools that probe a service (`busctl`, `d-feet`) |
 
 Match rules (`dbus_bus:add_match/2`, `remove_match/2`) are in erlang-dbus since
 `beed842`. ex_dbus still pins `98370cc`, which has none.
@@ -129,10 +129,10 @@ children = [
    `import from`, `callback`, `getter` and `setter` are removed.
 4. **Standard interfaces.** `Introspectable`, `Properties` and
    `ObjectManager` need the contract and are implemented in ex_dbus. `Peer`
-   needs none and is answered by erlang-dbus (#51).
-5. **Protocol mechanics first.** Routing a call to one object (#50) and
-   building signals (#49) are erlang-dbus's. ex_dbus waits for them and wraps
-   them; it does not keep a dispatcher or a builder of its own.
+   needs none and is answered by erlang-dbus (erlang-dbus#51).
+5. **Protocol mechanics first.** Routing a call to one object (erlang-dbus#50)
+   and building signals (erlang-dbus#49) are erlang-dbus's. ex_dbus waits for
+   them and wraps them; it does not keep a dispatcher or a builder of its own.
 6. **Client side.** Typed proxies are the last milestone of this story, not a
    story of their own.
 7. **`DBus.Message` is a wrapper.** It delegates to erlang-dbus's message
@@ -219,7 +219,7 @@ tests.
   servers and dispatches to them.
 - **F3.2** `Introspectable` and `Properties` served by ex_dbus for every
   exported object. `GetAll` calls `handle_get/3` once per readable property.
-  `Peer` is erlang-dbus's (#51).
+  `Peer` is erlang-dbus's (erlang-dbus#51).
 - **F3.3** Name ownership. Objects are exported first and the name is requested
   last. `RequestName` flags are options. An `in_queue` reply is reported as
   such, not as success. `NameLost` and `NameAcquired` reach the application

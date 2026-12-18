@@ -13,7 +13,7 @@ messages (`DBus.Message`), and has no
 
 `examples/dbus_tray_icon` is written for the previous API. It is not compiled,
 and does not work, until it is ported
-([#58](https://github.com/jeanparpaillon/erlang-dbus/issues/58)).
+([#7](https://github.com/jeanparpaillon/ex_dbus/issues/7)).
 
 ## Tests
 
