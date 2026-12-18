@@ -1,0 +1,282 @@
+defmodule DBus.ServerTest do
+  use DBus.BusCase
+
+  import ExUnit.CaptureLog
+
+  alias DBus.Message
+  alias DBus.Server
+
+  require Message
+
+  defmodule Probe.Interface do
+    use DBus.Interface, name: "org.example.exdbus.Probe"
+
+    method "Count" do
+      arg "count", "u", :out
+    end
+
+    method "TooMany"
+
+    method "WrongType" do
+      arg "count", "u", :out
+    end
+
+    method "Write" do
+      arg "to", "h", :in
+    end
+
+    method "Disconnect"
+  end
+
+  defmodule Probe do
+    use DBus.Server, interfaces: [Probe.Interface]
+
+    @impl true
+    def init({:stop, reason}), do: {:stop, reason}
+    def init(test), do: {:ok, %{test: test, count: 0}}
+
+    @impl true
+    def handle_method("Count", [], _call, state) do
+      state = %{state | count: state.count + 1}
+      {:reply, [state.count], state}
+    end
+
+    def handle_method("TooMany", [], _call, state), do: {:reply, ["one"], state}
+    def handle_method("WrongType", [], _call, state), do: {:reply, ["one"], state}
+
+    def handle_method("Write", [index], call, state) do
+      {:ok, fd} = DBus.Message.fd(index, call.message)
+      {:ok, socket} = :socket.open(fd)
+      :ok = :socket.send(socket, "from the handler")
+      :ok = :socket.close(socket)
+      :ok = :dbus_fd.close(fd)
+      {:reply, [], state}
+    end
+
+    def handle_method("Disconnect", [], call, state) do
+      :ok = DBus.Connection.stop(call.conn)
+      {:reply, [], state}
+    end
+
+    @impl true
+    def handle_info({:stop, reason}, state), do: {:stop, reason, state}
+
+    def handle_info(msg, state) do
+      send(state.test, {:handled, self(), msg})
+      {:noreply, state}
+    end
+  end
+
+  @path "/org/example/exdbus/Server"
+  @probe "org.example.exdbus.Probe"
+  @hello "org.example.Hello"
+  @failed "org.freedesktop.DBus.Error.Failed"
+
+  setup do
+    name = "org.example.exdbus.p#{System.pid()}.Server"
+    {:ok, :primary_owner} = DBus.Bus.request_name(DBus.get_proxy(:session), name)
+    {:ok, name: name, conn: DBus.get_conn(:session)}
+  end
+
+  test "a client gets the reply of a method", %{client: client, name: name} do
+    start_server(Hello.Server, greeting: "Hi")
+
+    assert call(client, name, @path, @hello, "SayHello", "s", ["Ada"]) == {:ok, "Hi Ada"}
+  end
+
+  test "a call that is refused gets its error, and the next one is answered",
+       %{client: client, name: name} do
+    start_server(Hello.Server, [])
+
+    assert call(client, name, @path, @hello, "SayHello", "i", [3]) ==
+             {:error,
+              {"org.freedesktop.DBus.Error.InvalidArgs",
+               "Invalid arguments 'i' to call org.example.Hello.SayHello(), expecting 's'."}}
+
+    assert {:error, {"org.freedesktop.DBus.Error.UnknownMethod", _text}} =
+             call(client, name, @path, @hello, "SayBye")
+
+    assert {:error, {"org.freedesktop.DBus.Error.UnknownInterface", _text}} =
+             call(client, name, @path, @probe, "SayHello", "s", ["Ada"])
+
+    assert call(client, name, @path, @hello, "SayHello", "s", ["Ada"]) == {:ok, "Hello Ada"}
+  end
+
+  test "values that do not fit the contract give Failed, and the next call is answered",
+       %{client: client, name: name} do
+    start_server(Probe, self())
+
+    for member <- ["TooMany", "WrongType"] do
+      log =
+        capture_log(fn ->
+          assert call(client, name, @path, @probe, member) ==
+                   {:error, {@failed, "The reply could not be sent."}}
+        end)
+
+      assert log =~ "#{@probe}.#{member} on #{@path}"
+    end
+
+    assert call(client, name, @path, @probe, "Count") == {:ok, 1}
+  end
+
+  # Two flagged calls, one that is handled and one that is refused, then an
+  # ordinary one. The connection publishes a reply that nobody waits for to its
+  # subscribers, and this process is one: the first reply it gets is that of the
+  # ordinary call. Its value says that the flagged one was handled.
+  test "a call that asks for no reply is handled, and gets none", %{client: client, name: name} do
+    start_server(Probe, self())
+    :ok = DBus.Connection.subscribe(client.conn)
+
+    opts = [interface: @probe, destination: name]
+    flagged = opts ++ [no_reply_expected: true]
+
+    {:ok, _serial} =
+      DBus.Connection.send(client.conn, Message.method_call(@path, "Count", flagged))
+
+    {:ok, _serial} =
+      DBus.Connection.send(client.conn, Message.method_call(@path, "Nope", flagged))
+
+    {:ok, serial} = DBus.Connection.send(client.conn, Message.method_call(@path, "Count", opts))
+
+    reply = next_reply(client.conn)
+    assert Message.reply_serial(reply) == serial
+    assert Message.args(reply) == [2]
+  end
+
+  describe "a server does not start" do
+    setup do
+      Process.flag(:trap_exit, true)
+      :ok
+    end
+
+    test "on a path that another one serves", %{client: client, name: name, conn: conn} do
+      first = start_server(Hello.Server, [])
+
+      assert Server.start_link(Hello.Server, [], conn: conn, path: @path) ==
+               {:error, {:already_exported, first}}
+
+      assert call(client, name, @path, @hello, "SayHello", "s", ["Ada"]) == {:ok, "Hello Ada"}
+    end
+
+    test "on a path that is none", %{conn: conn} do
+      assert Server.start_link(Hello.Server, [], conn: conn, path: "Hello") ==
+               {:error, {:invalid_path, "Hello"}}
+    end
+
+    # It runs first: had the path been exported, it would be the reason.
+    test "when its init/1 stops it, before the path is exported", %{conn: conn} do
+      start_server(Hello.Server, [])
+
+      assert Server.start_link(Probe, {:stop, :no_paper}, conn: conn, path: @path) ==
+               {:error, :no_paper}
+    end
+  end
+
+  test "other messages are for handle_info/2, which can stop the server",
+       %{client: client, name: name} do
+    server = start_server(Probe, self())
+    ref = Process.monitor(server)
+
+    send(server, :hello)
+    assert_receive {:handled, ^server, :hello}, 5_000
+
+    send(server, {:stop, :normal})
+    assert_receive {:DOWN, ^ref, :process, ^server, :normal}, 5_000
+
+    # The default one ignores them.
+    hello = start_server(Hello.Server, [], :hello)
+    send(hello, :hello)
+    assert call(client, name, @path, @hello, "SayHello", "s", ["Ada"]) == {:ok, "Hello Ada"}
+    assert Process.alive?(hello)
+  end
+
+  describe "when the connection ends, the server stops with the reason of a shutdown" do
+    test "while it is idle", %{conn: conn} do
+      ref = Process.monitor(start_server(Hello.Server, []))
+      :ok = DBus.Connection.stop(conn)
+      assert_receive {:DOWN, ^ref, _, _, {:shutdown, {:connection_down, _reason}}}, 5_000
+    end
+
+    test "while a handler runs", %{client: client, name: name} do
+      ref = Process.monitor(start_server(Probe, self()))
+      call = Message.method_call(@path, "Disconnect", interface: @probe, destination: name)
+      {:ok, _serial} = DBus.Connection.send(client.conn, call)
+      assert_receive {:DOWN, ^ref, _, _, {:shutdown, {:connection_down, _reason}}}, 5_000
+    end
+  end
+
+  # One end of a connected pair is given away with the call, and closed here. The
+  # other reads its end only once every copy is closed, the server's included.
+  describe "the descriptors of a call" do
+    test "are closed when it is refused", %{client: client, name: name} do
+      start_server(Hello.Server, [])
+
+      assert {{:error, {"org.freedesktop.DBus.Error.InvalidArgs", _text}}, other_end} =
+               call_with_socket(client, name, @hello, "SayHello", signature: "h", args: [0])
+
+      assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
+    end
+
+    test "are closed when the contract has none", %{client: client, name: name} do
+      start_server(Hello.Server, [])
+
+      assert {{:ok, "Hello Ada"}, other_end} =
+               call_with_socket(client, name, @hello, "SayHello", signature: "s", args: ["Ada"])
+
+      assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
+    end
+
+    test "are the handler's when the contract has some", %{client: client, name: name} do
+      start_server(Probe, self())
+
+      assert {{:ok, :undefined}, other_end} =
+               call_with_socket(client, name, @probe, "Write", signature: "h", args: [0])
+
+      assert :socket.recv(other_end, 16, 5_000) == {:ok, "from the handler"}
+    end
+  end
+
+  defp start_server(module, args, id \\ :server) do
+    opts = [conn: DBus.get_conn(:session), path: @path]
+
+    start_supervised!(%{
+      id: id,
+      start: {Server, :start_link, [module, args, opts]},
+      restart: :temporary
+    })
+  end
+
+  defp next_reply(conn) do
+    assert_receive {:dbus, ^conn, type, _serial, message}
+                   when type in [:method_return, :error],
+                   5_000
+
+    message
+  end
+
+  defp call_with_socket(client, name, interface, member, opts) do
+    {given, other_end} = socket_pair()
+    {:ok, fd} = :socket.getopt(given, {:otp, :fd})
+
+    message =
+      @path
+      |> Message.method_call(member, [interface: interface, destination: name] ++ opts)
+      |> Message.dbus_message(fds: [fd])
+
+    result = DBus.RPC.call(client.conn, message, 5_000)
+    :ok = :socket.close(given)
+    {result, other_end}
+  end
+
+  defp socket_pair do
+    {:ok, listener} = :socket.open(:inet, :stream, :tcp)
+    :ok = :socket.bind(listener, %{family: :inet, addr: :loopback, port: 0})
+    :ok = :socket.listen(listener)
+    {:ok, address} = :socket.sockname(listener)
+    {:ok, given} = :socket.open(:inet, :stream, :tcp)
+    :ok = :socket.connect(given, address)
+    {:ok, other_end} = :socket.accept(listener, 5_000)
+    :ok = :socket.close(listener)
+    {given, other_end}
+  end
+end

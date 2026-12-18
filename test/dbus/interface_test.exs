@@ -1,12 +1,3 @@
-defmodule Hello.Interface do
-  use DBus.Interface, name: "org.example.Hello"
-
-  method "SayHello" do
-    arg "name", "s", :in
-    arg "message", "s", :out
-  end
-end
-
 defmodule DBus.InterfaceTest do
   use ExUnit.Case, async: true
   doctest DBus.Interface

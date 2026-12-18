@@ -4,8 +4,9 @@
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repositories:** ex_dbus, and one task in erlang-dbus
 ([plan](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/plans/server-methods.md))
-**State:** agreed on 2026-12-18. Tasks 8.1 to 8.3 of §9 are implemented: §3.1 to
-§3.3, §3.9, and the harness of §6. Baseline, which §2 describes: ex_dbus
+**State:** agreed on 2026-12-18. Tasks 8.1 to 8.4 of §9 are implemented: §3.1 to
+§3.3, §3.5, §3.9, the two harnesses of §6, and §3.4 but for the errors and the
+deferred replies of a handler. Baseline, which §2 describes: ex_dbus
 `next` at `1afc9a7`, erlang-dbus `next` at `f91b1dc`
 
 This is the design of the first server feature of
@@ -281,7 +282,13 @@ return decides the reply:
   contract has no `h` among its `:in` arguments. Otherwise they are the
   handler's, read with `DBus.Message.fd/2` on `call.message`. Without this,
   a peer that attaches descriptors to every call would exhaust those of the
-  VM.
+  VM. They are closed before the handler runs, which may not return, and are
+  taken out of `call.message`, where their numbers would soon be those of
+  other files. An `h` inside of a variant does not count: a decoded variant
+  is its bare value, and nothing tells that index from a number.
+- **A connection that ends while a handler runs** does not crash the server
+  when it replies: the reply is logged as not sent, and the server stops by
+  its monitor, with the `:shutdown` reason of §3.8.
 
 The lookup and the mapping of a handler's return are one pure module,
 `DBus.Server.Dispatch`: it takes a message and a state, and returns what to
@@ -471,7 +478,10 @@ for the one test that needs `dbus-send`.
 args, opts \\ [])` runs the lookup and the handler of a server module on a
 call built for it, and returns `{:reply, values, state}`,
 `{:error, name, message, state}` or `{:noreply, state}`. It ships in `lib/`,
-for the tests of an application.
+for the tests of an application. The call is marshalled and read back, so a
+handler gets what it would from a connection, and arguments that no caller
+could send raise. The options are `interface:`, `path:`, `sender:` and
+`signature:`, which is how a test sees a call refused.
 
 | Test file | Shows |
 |---|---|
