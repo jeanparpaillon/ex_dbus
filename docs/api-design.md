@@ -227,8 +227,13 @@ tests.
 - **F3.4** The name is optional, for services reached by their unique name.
 - **F3.5** Runtime `DBus.Service.export/4` returning a reference, and
   `unexport/2`.
-- **F3.6** Subtree servers: one server answering for a path and everything
-  below it. This replaces `DBus.Router`.
+- **F3.6** Subtree servers: a `subtree: true` option on `object` and on
+  `export/4`, for one server answering for a path and everything below it.
+  It wraps the `subtree` option of `dbus_connection:export/3`
+  ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md)).
+  This replaces `DBus.Router`. The service uses the same mechanism to answer
+  `Introspect` on the paths above its objects, which erlang-dbus does not
+  answer.
 - **F3.7** `ObjectManager` as an opt-in on a path, with `InterfacesAdded` and
   `InterfacesRemoved` emitted on export and unexport.
 
