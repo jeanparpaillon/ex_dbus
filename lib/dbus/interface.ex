@@ -20,7 +20,9 @@ defmodule DBus.Interface do
 
     * `method/1` and `method/2` declare a method, without or with arguments;
     * `arg/3`, inside a method, declares an argument. The arguments of each
-      direction are in the order they are written.
+      direction are in the order they are written;
+    * `annotation/2` says something of the method it is written in, or of the
+      interface outside of any, to whoever reads the contract.
 
   A type is one complete type, as D-Bus writes it: `"s"`, `"a{sv}"`, `"(ss)"`. Two
   strings are two arguments, and not one of type `"ss"`.
@@ -29,6 +31,11 @@ defmodule DBus.Interface do
   direction that is neither `:in` nor `:out`, or a method declared twice is a
   `CompileError` at the line of the declaration. D-Bus has no overloading here:
   one member, one signature.
+
+  ## XML
+
+  `to_xml/1` writes a contract in the format of D-Bus introspection, which is
+  what the tools that generate bindings for other languages read.
 
   ## Formatting
 
@@ -55,7 +62,7 @@ defmodule DBus.Interface do
 
     `in` and `out` are the arguments of the call and of its reply. The signature
     of each is there written (`in_signature`, `"su"`) and parsed (`in_types`,
-    `[:string, :uint32]`).
+    `[:string, :uint32]`). `annotations` are pairs of a name and a value.
     """
     alias DBus.Interface.Arg
     alias DBus.Message
@@ -68,7 +75,8 @@ defmodule DBus.Interface do
       in_types: [],
       out: [],
       out_signature: "",
-      out_types: []
+      out_types: [],
+      annotations: []
     ]
 
     @type t() :: %__MODULE__{
@@ -78,17 +86,22 @@ defmodule DBus.Interface do
             in_types: [Message.dbus_type()],
             out: [Arg.t()],
             out_signature: String.t(),
-            out_types: [Message.dbus_type()]
+            out_types: [Message.dbus_type()],
+            annotations: [{name :: String.t(), value :: String.t()}]
           }
   end
 
   @enforce_keys [:name]
-  defstruct [:name, methods: []]
+  defstruct [:name, methods: [], annotations: []]
 
   @typedoc """
-  A contract, with its methods in the order they are declared.
+  A contract, with its methods and its annotations in the order they are declared.
   """
-  @type t() :: %__MODULE__{name: String.t(), methods: [Method.t()]}
+  @type t() :: %__MODULE__{
+          name: String.t(),
+          methods: [Method.t()],
+          annotations: [{name :: String.t(), value :: String.t()}]
+        }
 
   # What is declared so far, in the module being compiled: the interface, and the
   # method whose block is being evaluated or `nil`. Both hold their lists in
@@ -113,10 +126,32 @@ defmodule DBus.Interface do
     end
   end
 
+  @doc """
+  Writes a contract as a document of D-Bus introspection.
+
+      iex> DBus.Interface.to_xml(Hello.Interface)
+      \"\"\"
+      <!DOCTYPE node PUBLIC "-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+       "http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+      <node>
+        <interface name="org.example.Hello">
+          <method name="SayHello">
+            <arg name="name" type="s" direction="in"/>
+            <arg name="message" type="s" direction="out"/>
+          </method>
+        </interface>
+      </node>
+      \"\"\"
+
+  Saved in a file, it is what `gdbus-codegen` or `qdbusxml2cpp` takes.
+  """
+  @spec to_xml(module()) :: String.t()
+  def to_xml(module), do: DBus.Introspection.to_xml([module.__dbus_interface__()], [])
+
   @doc false
   defmacro __using__(opts) do
     quote do
-      import DBus.Interface, only: [method: 1, method: 2, arg: 3]
+      import DBus.Interface, only: [method: 1, method: 2, arg: 3, annotation: 2]
       @before_compile DBus.Interface
 
       DBus.Interface.__start__(__MODULE__, unquote(opts), unquote(location(__CALLER__)))
@@ -126,7 +161,12 @@ defmodule DBus.Interface do
   @doc false
   defmacro __before_compile__(env) do
     interface = Module.get_attribute(env.module, @interface)
-    interface = %{interface | methods: Enum.reverse(interface.methods)}
+
+    interface = %{
+      interface
+      | methods: Enum.reverse(interface.methods),
+        annotations: Enum.reverse(interface.annotations)
+    }
 
     quote do
       @doc false
@@ -161,6 +201,31 @@ defmodule DBus.Interface do
         unquote(name),
         unquote(type),
         unquote(direction),
+        unquote(location(__CALLER__))
+      )
+    end
+  end
+
+  @doc """
+  Annotates the method it is written in or, outside of any, the interface.
+
+      method "SayHi" do
+        annotation "org.freedesktop.DBus.Deprecated", "true"
+        arg "name", "s", :in
+      end
+
+  The name and the value are strings, and an element has one annotation of a name.
+  The specification lists the well-known ones, in "Introspection Data Format".
+
+  An annotation is for whoever reads the contract, and changes nothing to how a
+  method is served: one with `org.freedesktop.DBus.Method.NoReply` is answered.
+  """
+  defmacro annotation(name, value) do
+    quote do
+      DBus.Interface.__annotation__(
+        __MODULE__,
+        unquote(name),
+        unquote(value),
         unquote(location(__CALLER__))
       )
     end
@@ -232,6 +297,31 @@ defmodule DBus.Interface do
   end
 
   @doc false
+  def __annotation__(module, name, value, location) do
+    check_name!(name, "an annotation", location)
+
+    if not is_binary(value) do
+      error!(
+        location,
+        "the value of annotation #{inspect(name)} is a string, got: #{inspect(value)}"
+      )
+    end
+
+    method = Module.get_attribute(module, @open_method)
+    annotated = method || Module.get_attribute(module, @interface)
+
+    if List.keymember?(annotated.annotations, name, 0) do
+      error!(
+        location,
+        "annotation #{inspect(name)} is already declared on #{inspect(annotated.name)}"
+      )
+    end
+
+    annotated = %{annotated | annotations: [{name, value} | annotated.annotations]}
+    Module.put_attribute(module, if(method, do: @open_method, else: @interface), annotated)
+  end
+
+  @doc false
   def __close_method__(module, location) do
     method = Module.get_attribute(module, @open_method)
     {ins, in_signature, in_types} = close_args(method.in, location)
@@ -244,7 +334,8 @@ defmodule DBus.Interface do
         in_types: in_types,
         out: outs,
         out_signature: out_signature,
-        out_types: out_types
+        out_types: out_types,
+        annotations: Enum.reverse(method.annotations)
     }
 
     interface = Module.get_attribute(module, @interface)

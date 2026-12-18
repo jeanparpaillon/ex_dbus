@@ -64,7 +64,12 @@ defmodule DBus.MixProject do
       main: "readme",
       extras: ["README.md"],
       groups_for_modules: [
-        Contract: [DBus.Interface, DBus.Interface.Arg, DBus.Interface.Method],
+        Contract: [
+          DBus.Interface,
+          DBus.Interface.Arg,
+          DBus.Interface.Method,
+          ~r/^DBus\.Interfaces\./
+        ],
         Server: [DBus.Server, DBus.Call, DBus.Server.Testing],
         Errors: [~r/^DBus\.Error/],
         Service: [DBus.Service],

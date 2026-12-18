@@ -4,8 +4,9 @@
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repositories:** ex_dbus, and one task in erlang-dbus
 ([plan](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/plans/introspection.md))
-**State:** agreed on 2026-12-18, not yet implemented. Baseline: ex_dbus `next` at `dc0b73d`,
-erlang-dbus `next` at `6e249a1`
+**State:** agreed on 2026-12-18. Task 8.8 of §9 is implemented: §3.1 to §3.3, but
+for the reserved names. Baseline: ex_dbus `next` at `dc0b73d`, erlang-dbus `next`
+at `6e249a1`
 
 This is the design of F1.2, of the annotations of F1.1, of a part of F1.5, and
 of the `Introspectable` half of F3.2 in [the API design](api-design.md). It
@@ -91,12 +92,14 @@ of contracts and the names of its children.
 - The format is that of the specification, "Introspection Data Format": the
   DOCTYPE, then a root `<node>` **without a name**, which is optional there.
 - The interfaces are in the order of `interfaces:`, then the standard ones. The
-  methods are in the order they are declared, arguments before annotations, each
-  argument with its name, type and direction. Children come last, sorted.
+  methods are in the order they are declared, each argument with its name, type
+  and direction. The annotations of an interface come before its methods, and those
+  of a method after its arguments. Children come last, sorted.
 - A child is an empty `<node name="example"/>` with **one path element**, never
   the description of the child: the format allows either, and a tool then asks
   the child.
-- **Every attribute value is escaped** (`&`, `<`, `>`, `"`). Names are still not
+- **Every attribute value is escaped** (`&`, `<`, `>`, `"`, and the line breaks and
+  tabs, which a parser would read as spaces). Names are still not
   checked against "Valid Names". Checked with `busctl` and `gdbus`: an interface
   named `not a name` and a method named `Say-Hello` are shown as they are, and
   hide nothing of the others.

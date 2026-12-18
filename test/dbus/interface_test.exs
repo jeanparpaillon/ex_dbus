@@ -82,6 +82,34 @@ defmodule DBus.InterfaceTest do
            }
   end
 
+  defmodule Annotated do
+    use DBus.Interface, name: "org.example.exdbus.Annotated"
+
+    @deprecated_name "org.freedesktop.DBus.Deprecated"
+
+    annotation "org.example.exdbus.First", "1"
+
+    method "Old" do
+      annotation @deprecated_name, "true"
+      annotation "org.example.exdbus.First", "2"
+    end
+
+    method "New"
+    annotation @deprecated_name, "false"
+  end
+
+  test "an annotation is on the method it is written in, or on the interface" do
+    assert Annotated.__dbus_interface__().annotations ==
+             [{"org.example.exdbus.First", "1"}, {"org.freedesktop.DBus.Deprecated", "false"}]
+
+    assert {:ok, %Method{annotations: annotations}} = Interface.fetch_method(Annotated, "Old")
+
+    assert annotations ==
+             [{"org.freedesktop.DBus.Deprecated", "true"}, {"org.example.exdbus.First", "2"}]
+
+    assert {:ok, %Method{annotations: []}} = Interface.fetch_method(Annotated, "New")
+  end
+
   test "fetch_method/2 is :error for a member that is not there" do
     assert Interface.fetch_method(Shapes, "both") == :error
     assert Interface.fetch_method(Empty, "Both") == :error
@@ -154,6 +182,35 @@ defmodule DBus.InterfaceTest do
 
       assert %{line: 4, description: "method \"In\" is declared inside" <> _} =
                refused(~s(method "Out" do\n  method "In"\nend))
+    end
+
+    test "an annotation written twice on one element, at the second" do
+      assert %{line: 5, description: description} =
+               refused("""
+               annotation "org.example.A", "1"
+               method "Frob", do: annotation("org.example.A", "1")
+               annotation "org.example.A", "2"
+               """)
+
+      assert description =~ ~s(annotation "org.example.A" is already declared on "org.example.)
+
+      assert %{line: 5, description: description} =
+               refused("""
+               method "Frob" do
+                 annotation "org.example.A", "1"
+                 annotation "org.example.A", "1"
+               end
+               """)
+
+      assert description =~ ~s(is already declared on "Frob")
+    end
+
+    test "an annotation whose name or value is not a string" do
+      assert %{line: 3, description: "the name of an annotation" <> _} =
+               refused(~s(annotation :deprecated, "true"))
+
+      assert %{line: 4, description: "the value of annotation" <> _} =
+               refused(~s(method "Frob" do\n  annotation "org.example.A", true\nend))
     end
 
     test "a name that is missing or is not a string" do
