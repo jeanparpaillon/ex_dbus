@@ -1,7 +1,10 @@
 defmodule DBus.ServerDispatchTest do
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
+
   alias DBus.Call
+  alias DBus.Error.AccessDenied
   alias DBus.Message
   alias DBus.Server.Dispatch
   alias DBus.Server.Testing
@@ -28,7 +31,6 @@ defmodule DBus.ServerDispatchTest do
       arg "named", "a{sh}", :in
     end
 
-    method "Wrong"
     method "Shared"
   end
 
@@ -38,12 +40,33 @@ defmodule DBus.ServerDispatchTest do
     method "Shared"
   end
 
+  defmodule TooLong do
+    use DBus.Error, name: "org.example.Error.TooLong"
+  end
+
+  # It does what the state says.
+  defmodule Refuser do
+    use DBus.Server, interfaces: [Other]
+
+    @impl true
+    def handle_method("Shared", [], _call, {:before, what}) do
+      case what do
+        :values -> {:reply, [], :changed}
+        {:error, name, text} -> {:error, name, text, :changed}
+        :later -> {:noreply, :changed}
+        {:return, term} -> term
+        {:raise, exception} -> raise exception
+        {:exit, reason} -> exit(reason)
+        {:throw, value} -> throw(value)
+      end
+    end
+  end
+
   # It answers with what it was given, whatever the contract says.
   defmodule Mirror do
     use DBus.Server, interfaces: [Shapes, Other]
 
     @impl true
-    def handle_method("Wrong", [], _call, state), do: {:reply, "not a list", state}
     def handle_method(member, args, call, state), do: {:reply, [member, args, call], state + 1}
   end
 
@@ -51,6 +74,7 @@ defmodule DBus.ServerDispatchTest do
   @other "org.example.exdbus.Other"
   @unknown_interface "org.freedesktop.DBus.Error.UnknownInterface"
   @unknown_method "org.freedesktop.DBus.Error.UnknownMethod"
+  @failed "org.freedesktop.DBus.Error.Failed"
   @invalid_args "org.freedesktop.DBus.Error.InvalidArgs"
 
   describe "a call is refused" do
@@ -139,9 +163,76 @@ defmodule DBus.ServerDispatchTest do
     assert Message.args(reply) == ["a", 3]
   end
 
-  test "a handler that returns no list of values is told so" do
-    assert_raise RuntimeError, ~r/must return \{:reply, values, state\}.*"not a list"/, fn ->
-      Testing.call(Mirror, 1, "Wrong", [])
+  # The handler of `Refuser` changes the state before it does anything else.
+  describe "what a handler does is" do
+    test "a reply, when it returns values" do
+      assert run(:values) == {:reply, [], :changed}
+    end
+
+    test "an error, when it returns one" do
+      assert run({:error, "org.example.Error.Busy", "Come back"}) ==
+               {:error, "org.example.Error.Busy", "Come back", :changed}
+    end
+
+    test "nothing for now, when it returns no reply" do
+      assert run(:later) == {:noreply, :changed}
+    end
+
+    test "the error it raises, with the state before the call" do
+      for {exception, name, text} <- [
+            {DBus.Error.exception(name: "org.example.Error.Busy", message: "Come back"),
+             "org.example.Error.Busy", "Come back"},
+            {TooLong.exception(message: "One name"), "org.example.Error.TooLong", "One name"},
+            {TooLong.exception([]), "org.example.Error.TooLong", "org.example.Error.TooLong"},
+            {AccessDenied.exception(message: "No"), "org.freedesktop.DBus.Error.AccessDenied",
+             "No"}
+          ] do
+        assert run({:raise, exception}) == {:error, name, text, :before}
+      end
+    end
+
+    test "Failed for any other exception, whose details are only in the log" do
+      log =
+        capture_log(fn ->
+          assert run({:raise, RuntimeError.exception("the password is hunter2")}) ==
+                   {:error, @failed, "The method call failed.", :before}
+        end)
+
+      assert log =~ "the password is hunter2"
+      assert log =~ "#{@other}.Shared on /"
+      # The stack trace.
+      assert log =~ "server_dispatch_test.exs"
+    end
+
+    test "Failed when it returns something else" do
+      for wrong <- [
+            {:reply, "not a list", :changed},
+            {:error, "org.example.Error.Busy", :no_text, :changed},
+            :ok
+          ] do
+        log = capture_log(fn -> assert {:error, @failed, _, :before} = run({:return, wrong}) end)
+        assert log =~ "must return {:reply, values, state}"
+        assert log =~ inspect(wrong)
+      end
+    end
+
+    # A bus closes the connection that sends such a name.
+    test "Failed when the name of its error is not one" do
+      for name <- ["too long", "TooLong", ""], how <- [:return, :raise] do
+        wrong =
+          case how do
+            :return -> {:error, name, "text"}
+            :raise -> {:raise, %DBus.Error{name: name, message: "text"}}
+          end
+
+        log = capture_log(fn -> assert {:error, @failed, _, :before} = run(wrong) end)
+        assert log =~ "DBus.Error" or log =~ "a D-Bus error needs a name"
+      end
+    end
+
+    test "not caught, when it exits or throws" do
+      assert catch_exit(run({:exit, :no_paper})) == :no_paper
+      assert catch_throw(run({:throw, :no_paper})) == :no_paper
     end
   end
 
@@ -211,6 +302,16 @@ defmodule DBus.ServerDispatchTest do
   test "use DBus.Server without contracts does not compile" do
     assert_raise ArgumentError, ~r/interfaces:/, fn ->
       Code.compile_string("defmodule DBus.ServerDispatchTest.None do\nuse DBus.Server\nend")
+    end
+  end
+
+  # `:before` stands for the state before the call, when that is what comes back.
+  defp run(what) do
+    state = {:before, what}
+
+    case Testing.call(Refuser, state, "Shared", []) do
+      {:error, name, text, ^state} -> {:error, name, text, :before}
+      result -> result
     end
   end
 

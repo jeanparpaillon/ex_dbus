@@ -26,6 +26,14 @@ defmodule DBus.ServerTest do
     end
 
     method "Disconnect"
+
+    method "Fail" do
+      arg "how", "s", :in
+    end
+
+    method "Later" do
+      arg "answer", "s", :out
+    end
   end
 
   defmodule Probe do
@@ -56,6 +64,25 @@ defmodule DBus.ServerTest do
     def handle_method("Disconnect", [], call, state) do
       :ok = DBus.Connection.stop(call.conn)
       {:reply, [], state}
+    end
+
+    def handle_method("Fail", ["return"], _call, state) do
+      {:error, "org.example.exdbus.Error.Returned", "returned", state}
+    end
+
+    def handle_method("Fail", ["raise"], _call, _state) do
+      raise DBus.Error, name: "org.example.exdbus.Error.Raised", message: "raised"
+    end
+
+    def handle_method("Fail", ["crash"], _call, _state), do: raise("the details")
+
+    def handle_method("Fail", ["bad name"], _call, state) do
+      {:error, "too long", "text", state}
+    end
+
+    def handle_method("Later", [], call, state) do
+      send(state.test, {:later, call})
+      {:noreply, state}
     end
 
     @impl true
@@ -141,6 +168,92 @@ defmodule DBus.ServerTest do
     reply = next_reply(client.conn)
     assert Message.reply_serial(reply) == serial
     assert Message.args(reply) == [2]
+  end
+
+  # The bus closes a connection that sends an error it does not like, so the call
+  # that follows each one is the point. The last name is such an error.
+  test "an error reaches the client, and the next call is answered",
+       %{client: client, name: name} do
+    start_server(Probe, self())
+
+    for {{how, error}, count} <-
+          Enum.with_index(
+            [
+              {"return", {"org.example.exdbus.Error.Returned", "returned"}},
+              {"raise", {"org.example.exdbus.Error.Raised", "raised"}},
+              {"crash", {@failed, "The method call failed."}},
+              {"bad name", {@failed, "The method call failed."}}
+            ],
+            1
+          ) do
+      assert call(client, name, @path, @probe, "Fail", "s", [how]) == {:error, error}
+      assert call(client, name, @path, @probe, "Count") == {:ok, count}
+    end
+  end
+
+  describe "a call that is put off" do
+    setup %{client: client, name: name} do
+      server = start_server(Probe, self())
+      :ok = DBus.Connection.subscribe(client.conn)
+      {:ok, server: server, opts: [interface: @probe, destination: name]}
+    end
+
+    test "is answered by another process, after a later call was",
+         %{client: client, opts: opts, server: server} do
+      first = send_call(client, "Later", opts)
+      second = send_call(client, "Later", opts)
+      third = send_call(client, "Count", opts)
+
+      reply = next_reply(client.conn)
+      assert {Message.reply_serial(reply), Message.args(reply)} == {third, [1]}
+
+      assert self() != server
+      assert_receive {:later, first_call}, 5_000
+      assert_receive {:later, second_call}, 5_000
+
+      assert Server.reply_error(second_call, "org.example.exdbus.Error.Late", "late") == :ok
+      error = next_reply(client.conn)
+      assert Message.reply_serial(error) == second
+      assert Message.error_name(error) == "org.example.exdbus.Error.Late"
+
+      assert Server.reply(first_call, ["done"]) == :ok
+      reply = next_reply(client.conn)
+      assert {Message.reply_serial(reply), Message.args(reply)} == {first, ["done"]}
+    end
+
+    test "can still be answered after an answer that could not be sent",
+         %{client: client, opts: opts} do
+      serial = send_call(client, "Later", opts)
+      assert_receive {:later, call}, 5_000
+
+      assert {:error, {:marshal, _reason}} = Server.reply(call, [])
+      assert {:error, {:marshal, _reason}} = Server.reply(call, [3])
+
+      assert Server.reply_error(call, "too long", "text") ==
+               {:error, {:invalid_error_name, "too long"}}
+
+      assert Server.reply(call, ["done"]) == :ok
+      reply = next_reply(client.conn)
+      assert {Message.reply_serial(reply), Message.args(reply)} == {serial, ["done"]}
+    end
+
+    test "gets nothing if it asked for no reply", %{client: client, opts: opts} do
+      _serial = send_call(client, "Later", opts ++ [no_reply_expected: true])
+      assert_receive {:later, call}, 5_000
+      assert Server.reply(call, ["done"]) == :ok
+      assert Server.reply_error(call, "org.example.exdbus.Error.Late", "late") == :ok
+
+      serial = send_call(client, "Count", opts)
+      assert Message.reply_serial(next_reply(client.conn)) == serial
+    end
+
+    test "is an error to answer once the connection has ended",
+         %{client: client, opts: opts, conn: conn} do
+      _serial = send_call(client, "Later", opts)
+      assert_receive {:later, call}, 5_000
+      :ok = DBus.Connection.stop(conn)
+      assert {:error, _reason} = Server.reply(call, ["done"])
+    end
   end
 
   describe "a server does not start" do
@@ -244,6 +357,11 @@ defmodule DBus.ServerTest do
       start: {Server, :start_link, [module, args, opts]},
       restart: :temporary
     })
+  end
+
+  defp send_call(client, member, opts) do
+    {:ok, serial} = DBus.Connection.send(client.conn, Message.method_call(@path, member, opts))
+    serial
   end
 
   defp next_reply(conn) do

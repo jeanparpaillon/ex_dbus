@@ -1,112 +1,122 @@
 # credo:disable-for-this-file Credo.Check.Consistency.ExceptionNames
 defmodule DBus.Error do
-  @moduledoc false
-  import Kernel, except: [defexception: 1]
+  @moduledoc """
+  An error that a D-Bus method replies with: a name, and a text for a person.
 
-  Kernel.defexception([:type])
+  Raised in `c:DBus.Server.handle_method/4`, it is the reply to the call:
 
-  defmacro __using__(opts) do
-    error_type = Keyword.get(opts, :type, nil)
+      raise DBus.Error, name: "org.example.Hello.Error.TooLong", message: "One name at a time"
 
-    if error_type in ["", nil] do
-      raise "Exception must have a name"
-    end
+  An application that raises the same one in several places gives it a module:
 
-    Module.register_attribute(__CALLER__.module, :error_type, accumulate: false, persist: true)
-    Module.put_attribute(__CALLER__.module, :error_type, error_type)
-
-    quote do
-      import Kernel, except: [defexception: 1]
-      import DBus.Error, only: [defexception: 1]
-
-      def get_type do
-        @error_type
+      defmodule Hello.TooLong do
+        use DBus.Error, name: "org.example.Hello.Error.TooLong"
       end
 
-      @impl true
-      def message(exception) do
-        "#{exception.type}"
-      end
+      raise Hello.TooLong, message: "One name at a time"
 
-      def message(%{type: type, message: message}) when is_binary(message) and message != "" do
-        "#{type}: #{message}"
-      end
+  Without a `message`, the text is the name of the error.
 
-      defoverridable message: 1
-    end
-  end
+  ## Names
 
-  defmacro defexception(fields) do
-    type = Module.get_attribute(__CALLER__.module, :error_type, "")
+  A name is formed like that of an interface: two elements or more, separated by
+  dots, each made of letters, digits and underscores and not starting with a
+  digit. Any other raises `ArgumentError`: a bus closes the connection that sends
+  one, and every object of the application goes with it.
 
-    fields = [message: ""] ++ fields ++ [type: type]
+  This library has the names of the reference implementation that a handler
+  commonly needs: `DBus.Error.Failed`, `DBus.Error.InvalidArgs`,
+  `DBus.Error.NotSupported` and `DBus.Error.AccessDenied`.
+  """
+  defexception [:name, :message]
 
-    quote do
-      Kernel.defexception(unquote(fields))
-    end
-  end
+  @type t() :: %__MODULE__{name: String.t(), message: String.t()}
+
+  # "Bus names, interface names, and error names" in the specification.
+  @max_length 255
 
   @impl true
-  def message(exception) do
-    "#{exception.type}"
+  def exception(opts) do
+    name = opts |> Keyword.fetch!(:name) |> check_name!()
+    %__MODULE__{name: name, message: Keyword.get(opts, :message, name)}
   end
 
-  def get_type(exception) do
-    exception.type
+  @doc false
+  defmacro __using__(opts) do
+    quote bind_quoted: [opts: opts] do
+      @dbus_error_name DBus.Error.check_name!(opts[:name])
+
+      defexception name: @dbus_error_name, message: @dbus_error_name
+
+      @doc false
+      def __dbus_error__, do: @dbus_error_name
+    end
   end
+
+  @doc false
+  # The name and the text of the reply an exception stands for, or `:error` for
+  # an exception that is no D-Bus error.
+  @spec fetch(Exception.t()) :: {:ok, name :: String.t(), text :: String.t()} | :error
+  def fetch(%__MODULE__{name: name, message: message}) do
+    # `exception/1` checked the name, unless the struct was written by hand.
+    if valid_name?(name), do: {:ok, name, message}, else: :error
+  end
+
+  def fetch(%module{} = exception) do
+    if function_exported?(module, :__dbus_error__, 0) do
+      {:ok, module.__dbus_error__(), exception.message}
+    else
+      :error
+    end
+  end
+
+  @doc false
+  @spec check_name!(term()) :: String.t()
+  def check_name!(name) do
+    if valid_name?(name) do
+      name
+    else
+      raise ArgumentError,
+            "a D-Bus error needs a name such as \"org.example.Error.TooLong\", " <>
+              "got: #{inspect(name)}"
+    end
+  end
+
+  @doc false
+  @spec valid_name?(term()) :: boolean()
+  def valid_name?(name) when is_binary(name) and byte_size(name) <= @max_length do
+    name =~ ~r/\A[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+\z/
+  end
+
+  def valid_name?(_name), do: false
 end
 
 defmodule DBus.Error.Failed do
-  use DBus.Error, type: "org.freedesktop.DBus.Error.Failed"
-  defexception []
+  @moduledoc """
+  `org.freedesktop.DBus.Error.Failed`: the call failed, for a reason that has no
+  name of its own.
+  """
+  use DBus.Error, name: "org.freedesktop.DBus.Error.Failed"
 end
 
-defmodule DBus.Error.UnknownObject do
-  use DBus.Error, type: "org.freedesktop.DBus.Error.UnknownObject"
-  defexception path: "/"
-
-  @impl true
-  def message(exception) do
-    "#{exception.type}: Object \"#{exception.path}\" doesn't exist"
-  end
+defmodule DBus.Error.InvalidArgs do
+  @moduledoc """
+  `org.freedesktop.DBus.Error.InvalidArgs`: the arguments are of the right types,
+  which the library checks, and their values are not acceptable.
+  """
+  use DBus.Error, name: "org.freedesktop.DBus.Error.InvalidArgs"
 end
 
-defmodule DBus.Error.UnknownInterface do
-  use DBus.Error, type: "org.freedesktop.DBus.Error.UnknownInterface"
-  defexception [:interface, path: "/"]
-
-  @impl true
-  def message(exception) do
-    "#{exception.type}: Interface \"#{exception.interface}\" under object \"#{exception.path}\" doesn't exist"
-  end
+defmodule DBus.Error.NotSupported do
+  @moduledoc """
+  `org.freedesktop.DBus.Error.NotSupported`: the object cannot do this.
+  """
+  use DBus.Error, name: "org.freedesktop.DBus.Error.NotSupported"
 end
 
-defmodule DBus.Error.UnknownSignal do
-  use DBus.Error, type: "org.freedesktop.DBus.Error.UnknownSignal"
-  defexception [:interface, :signal, path: "/"]
-
-  @impl true
-  def message(exception) do
-    "#{exception.type}: Signal \"#{exception.signal}\" in interface \"#{exception.interface}\" under object \"#{exception.path}\" doesn't exist"
-  end
-end
-
-defmodule DBus.Error.UnknownMethod do
-  use DBus.Error, type: "org.freedesktop.DBus.Error.UnknownMethod"
-  defexception [:interface, :method, :signature, path: "/"]
-
-  @impl true
-  def message(exception) do
-    "#{exception.type}: Method \"#{exception.method}\" with signature \"#{exception.signature}\" in interface \"#{exception.interface}\" under object \"#{exception.path}\" doesn't exist"
-  end
-end
-
-defmodule DBus.Error.UnknownProperty do
-  use DBus.Error, type: "org.freedesktop.DBus.Error.UnknownProperty"
-  defexception [:interface, :property, path: "/"]
-
-  @impl true
-  def message(exception) do
-    "#{exception.type}: Property \"#{exception.property}\" in interface \"#{exception.interface}\" under object \"#{exception.path}\" doesn't exist"
-  end
+defmodule DBus.Error.AccessDenied do
+  @moduledoc """
+  `org.freedesktop.DBus.Error.AccessDenied`: the caller is not allowed to do this.
+  """
+  use DBus.Error, name: "org.freedesktop.DBus.Error.AccessDenied"
 end

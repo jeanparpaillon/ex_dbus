@@ -20,8 +20,15 @@ defmodule DBus.Server.Testing do
   Calls a method of a server module, with a given state.
 
   The call is looked up in the contracts as a server does, then handled in the
-  calling process. The result is what the handler returned, or
-  `{:error, name, text, state}` for a call that the library refuses.
+  calling process. The result is what the handler returned.
+
+  It is `{:error, name, text, state}`, with the state that was given, for a call
+  that the library refuses, for a `DBus.Error` that the handler raised, and for
+  any other exception: the caller of a served object gets
+  `org.freedesktop.DBus.Error.Failed` then, and the exception is in the log.
+
+  After `{:noreply, state}`, `DBus.Server.reply/2` has no connection to answer on,
+  and returns an error.
 
   Values are returned as they are: whether they fit the contract is seen only
   when a server sends them.
@@ -41,6 +48,7 @@ defmodule DBus.Server.Testing do
   @spec call(module(), state, member :: String.t(), args :: [term()], [option()]) ::
           {:reply, values :: [term()], state}
           | {:error, name :: String.t(), text :: String.t(), state}
+          | {:noreply, state}
         when state: term()
   def call(module, state, member, args, opts \\ []) do
     opts = Keyword.validate!(opts, [:interface, :signature, path: "/", sender: ":1.0"])

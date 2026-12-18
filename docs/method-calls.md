@@ -4,9 +4,8 @@
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repositories:** ex_dbus, and one task in erlang-dbus
 ([plan](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/plans/server-methods.md))
-**State:** agreed on 2026-12-18. Tasks 8.1 to 8.4 of §9 are implemented: §3.1 to
-§3.3, §3.5, §3.9, the two harnesses of §6, and §3.4 but for the errors and the
-deferred replies of a handler. Baseline, which §2 describes: ex_dbus
+**State:** agreed on 2026-12-18. Tasks 8.1 to 8.5 of §9 are implemented: §3.1 to
+§3.6, §3.9, and the two harnesses of §6. Baseline, which §2 describes: ex_dbus
 `next` at `1afc9a7`, erlang-dbus `next` at `f91b1dc`
 
 This is the design of the first server feature of
@@ -267,6 +266,12 @@ return decides the reply:
   caller decides.
 - **Values and arguments are erlang-dbus's terms**: this feature converts
   nothing. A handler states no type; it does not get richer values either.
+- **An error name is checked** against "Valid Names" of the specification
+  before it is sent, since `dbus-daemon` closes a connection that sends
+  another: one handler would take every object off the bus. A handler that
+  returns or raises such a name failed, like one that returns something that
+  is not in the table: `Failed`, and the details in the log.
+  `reply_error/3` returns `{:error, {:invalid_error_name, name}}`.
 - **Only exceptions are caught.** An `exit` or a `throw` in a handler stops
   the server, the call is not answered, and its caller waits for its own
   timeout
@@ -325,6 +330,9 @@ itself or that a handler commonly needs: `DBus.Error.Failed`,
 `UnknownMethod`, `UnknownSignal` and `UnknownProperty` modules go: the first
 three are replied by the library and never raised, the last two come back
 with their features if they are needed.
+
+Without a `message`, the text is the name. A name that is not valid raises
+`ArgumentError`, when the module compiles for `use DBus.Error`.
 
 Returning `{:error, name, message, state}` and raising are equivalent for
 the caller. Raising does not change the state.
@@ -488,6 +496,7 @@ could send raise. The options are `interface:`, `path:`, `sender:` and
 | `test/dbus/bus_test.exs` | the entry point connects; `request_name/3` gives `:primary_owner`, then `:already_owner`, and `:exists` to a second connection |
 | `test/dbus/message_test.exs` | each builder marshals and reads back; an error built by `error/3` reaches the client, **and the next call on that connection is answered** (the regression of §2) |
 | `test/dbus/interface_test.exs` | the struct of a contract; each refusal of §3.3 is a compile error |
+| `test/dbus/error_test.exs` | `DBus.Error` and the modules made with it; a name that is not valid is refused |
 | `test/dbus/server_dispatch_test.exs` | every row of the two tables of §3.4, on `DBus.Server.Dispatch`, without a bus |
 | `test/dbus/server_test.exs` | a server started alone answers a client; a flagged call is not answered; a deferred call is answered from another process; a second server on the path does not start; descriptors of a refused call are closed |
 | `test/dbus/service_test.exs` | the *Done when* of #2, below; a name that is taken; a server restarted after a crash answers again |

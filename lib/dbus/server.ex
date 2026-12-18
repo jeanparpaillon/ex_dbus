@@ -39,6 +39,32 @@ defmodule DBus.Server do
   A call may ask for no reply. Its handler runs all the same, and its result is
   not sent.
 
+  ## Errors
+
+  A handler refuses a call with `{:error, name, message, state}`, or by raising a
+  `DBus.Error`. The caller gets the same error, and raising leaves the state as it
+  was before the call.
+
+  Any other exception is logged. The caller gets
+  `org.freedesktop.DBus.Error.Failed` with a fixed text, and the object goes on
+  serving with the state it had before the call. An `exit` or a `throw` is not
+  caught: it stops the process, and the call is not answered.
+
+  ## Answering later
+
+  A handler that cannot answer at once keeps the call and returns
+  `{:noreply, state}`. Any process that has the call then answers it, with
+  `reply/2` or `reply_error/3`:
+
+      def handle_method("Print", [file], call, state) do
+        Task.start(fn -> DBus.Server.reply(call, [Printer.print(file)]) end)
+        {:noreply, state}
+      end
+
+  Meanwhile the object takes other calls. Nothing keeps track of a call that was
+  put off: its caller waits for its own timeout if nobody answers, and ignores a
+  second answer.
+
   ## File descriptors
 
   The descriptors of a call are the handler's if the contract has an `h` among
@@ -80,9 +106,14 @@ defmodule DBus.Server do
 
   `args` has one element per `:in` argument, and `values` one per `:out` argument:
   `[]` for a method that returns nothing, which is still answered.
+
+  `{:error, name, message, state}` answers with an error, whose name is formed as
+  `DBus.Error` says. `{:noreply, state}` answers nothing now: see `reply/2`.
   """
   @callback handle_method(member :: String.t(), args :: [term()], Call.t(), state()) ::
               {:reply, values :: [term()], state()}
+              | {:error, name :: String.t(), message :: String.t(), state()}
+              | {:noreply, state()}
 
   @doc """
   Handles any other message the process receives. By default, it is ignored.
@@ -129,6 +160,44 @@ defmodule DBus.Server do
     GenServer.start_link(__MODULE__, {module, args, conn, path})
   end
 
+  @doc """
+  Answers a call that `c:handle_method/4` put off with `{:noreply, state}`.
+
+  `values` has one element per `:out` argument of the method. Any process that has
+  the call can answer it.
+
+  `{:error, reason}` says that nothing was sent: `{:marshal, reason}` for values
+  that do not fit the contract, and the call can still be answered. The result is
+  `:ok`, and nothing is sent, for a call that asked for no reply.
+  """
+  @spec reply(Call.t(), values :: [term()]) :: :ok | {:error, reason :: term()}
+  def reply(%Call{} = call, values) when is_list(values) do
+    answer(call, Dispatch.reply(call, values))
+  end
+
+  @doc """
+  Answers with an error a call that `c:handle_method/4` put off.
+
+  It returns what `reply/2` does, and `{:error, {:invalid_error_name, name}}` for a
+  name that is not formed as `DBus.Error` says.
+  """
+  @spec reply_error(Call.t(), name :: String.t(), message :: String.t()) ::
+          :ok | {:error, reason :: term()}
+  def reply_error(%Call{} = call, name, message) do
+    if DBus.Error.valid_name?(name) do
+      answer(call, Message.error(call.message, name, message))
+    else
+      {:error, {:invalid_error_name, name}}
+    end
+  end
+
+  defp answer(call, reply) do
+    case try_reply(call.conn, call.message, reply) do
+      {:exit, reason} -> {:error, reason}
+      result -> result
+    end
+  end
+
   @impl GenServer
   def init({module, args, conn, path}) do
     # A module that is no contract fails here, and not at the first call.
@@ -150,9 +219,7 @@ defmodule DBus.Server do
       {:ok, call, unclaimed} ->
         # Before the handler runs: it may not return.
         close(unclaimed)
-        {:reply, values, state} = Dispatch.handle(server.module, call, server.state)
-        send_reply(server.conn, message, Dispatch.reply(call, values))
-        {:noreply, %{server | state: state}}
+        {:noreply, %{server | state: handle_call_message(call, server)}}
 
       {:refused, error, unclaimed} ->
         close(unclaimed)
@@ -169,6 +236,21 @@ defmodule DBus.Server do
     case server.module.handle_info(msg, server.state) do
       {:noreply, state} -> {:noreply, %{server | state: state}}
       {:stop, reason, state} -> {:stop, reason, %{server | state: state}}
+    end
+  end
+
+  defp handle_call_message(call, server) do
+    case Dispatch.handle(server.module, call, server.state) do
+      {:reply, values, state} ->
+        send_reply(server.conn, call.message, Dispatch.reply(call, values))
+        state
+
+      {:error, name, text, state} ->
+        send_reply(server.conn, call.message, Message.error(call.message, name, text))
+        state
+
+      {:noreply, state} ->
+        state
     end
   end
 

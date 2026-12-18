@@ -9,8 +9,10 @@ defmodule DBus.Server.Dispatch do
   alias DBus.Interface.Method
   alias DBus.Message
 
+  require Logger
   require Message
 
+  @failed "org.freedesktop.DBus.Error.Failed"
   @unknown_method "org.freedesktop.DBus.Error.UnknownMethod"
   @invalid_args "org.freedesktop.DBus.Error.InvalidArgs"
 
@@ -89,19 +91,32 @@ defmodule DBus.Server.Dispatch do
   end
 
   @doc """
-  Runs the handler of a server module on a call.
+  Runs the handler of a server module on a call, and returns what to answer.
+
+  An exception is an answer too, with the state as it was before the call. That
+  of a `DBus.Error` is the error it stands for. Any other is logged, and the
+  caller is told nothing of it: it may say more than a caller should read. An
+  `exit` and a `throw` are not caught.
   """
-  @spec handle(module(), Call.t(), state) :: {:reply, values :: [term()], state}
+  @spec handle(module(), Call.t(), state) ::
+          {:reply, values :: [term()], state}
+          | {:error, name :: String.t(), text :: String.t(), state}
+          | {:noreply, state}
         when state: term()
   def handle(module, %Call{} = call, state) do
-    case module.handle_method(call.member, Message.args(call.message), call, state) do
-      {:reply, values, _state} = reply when is_list(values) ->
-        reply
+    call.member
+    |> module.handle_method(Message.args(call.message), call, state)
+    |> check_return!(module)
+  rescue
+    exception ->
+      case DBus.Error.fetch(exception) do
+        {:ok, name, text} ->
+          {:error, name, text, state}
 
-      other ->
-        raise "#{inspect(module)}.handle_method/4 must return {:reply, values, state}, " <>
-                "where values is a list, got: #{inspect(other)}"
-    end
+        :error ->
+          log_exception(call, exception, __STACKTRACE__)
+          {:error, @failed, "The method call failed.", state}
+      end
   end
 
   @doc """
@@ -110,6 +125,30 @@ defmodule DBus.Server.Dispatch do
   @spec reply(Call.t(), values :: [term()]) :: Message.t()
   def reply(%Call{} = call, values) do
     Message.method_return(call.message, call.method.out_types, values)
+  end
+
+  defp check_return!({:reply, values, _state} = reply, _module) when is_list(values), do: reply
+  defp check_return!({:noreply, _state} = noreply, _module), do: noreply
+
+  defp check_return!({:error, name, text, _state} = error, _module) when is_binary(text) do
+    DBus.Error.check_name!(name)
+    error
+  end
+
+  defp check_return!(other, module) do
+    raise "#{inspect(module)}.handle_method/4 must return {:reply, values, state} with a list " <>
+            "of values, {:error, name, message, state} or {:noreply, state}, " <>
+            "got: #{inspect(other)}"
+  end
+
+  # `crash_reason` is the key of Logger that the tools that collect errors read.
+  defp log_exception(call, exception, stacktrace) do
+    # credo:disable-for-next-line Credo.Check.Warning.MissedMetadataKeyInLoggerConfig
+    Logger.error(
+      "The handler of #{call.interface}.#{call.member} on #{call.path} raised\n" <>
+        Exception.format(:error, exception, stacktrace),
+      crash_reason: {exception, stacktrace}
+    )
   end
 
   defp check_signature(message, interface, method) do
