@@ -4,8 +4,8 @@
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repositories:** ex_dbus, and one task in erlang-dbus
 ([plan](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/plans/server-methods.md))
-**State:** agreed on 2026-12-18. Tasks 8.1 to 8.5 of §9 are implemented: §3.1 to
-§3.6, §3.9, and the two harnesses of §6. Baseline, which §2 describes: ex_dbus
+**State:** agreed on 2026-12-18. Tasks 8.1 to 8.6 of §9 are implemented: all of
+§3, and the tests of §6. Baseline, which §2 describes: ex_dbus
 `next` at `1afc9a7`, erlang-dbus `next` at `f91b1dc`
 
 This is the design of the first server feature of
@@ -348,7 +348,8 @@ object "/org/example/Other", Other.Server
 
 `use DBus.Service` defines `start_link/1` and `child_spec/1`. The only
 option at start is `bus:`, an address as `DBus.start_link/1` takes it. Two
-`object` lines with the same path do not compile.
+`object` lines with the same path do not compile. The argument of a server is
+evaluated each time the service starts, and not when it is compiled.
 
 The service is one process. It owns the name and supervises the servers; it
 dispatches nothing and runs no application code. `start_link/1` returns
@@ -363,7 +364,11 @@ once this is done, in this order:
    `{:object, path, reason}`.
 4. It requests the name with `do_not_queue`. `:primary_owner` and
    `:already_owner` are success. `:exists` stops it with
-   `{:name_taken, name}`, and nothing stays queued on the bus.
+   `{:name_taken, name}`, and nothing stays queued on the bus. A request that
+   the bus refuses, for a name that is not valid, stops it with
+   `{:name, name, reason}`.
+
+A start that fails stops the servers it started before it returns.
 
 Objects first, name last: a client that waits for the name finds every
 object behind it. It is the order of GDBus, zbus and QtDBus
@@ -378,8 +383,9 @@ object behind it. It is the order of GDBus, zbus and QtDBus
 - **A server stops normally** (`{:stop, :normal, state}` from
   `handle_info/2`): it is not started again. The object is gone on purpose.
 - **Servers fail faster than the supervisor accepts** (3 times in 5
-  seconds): the supervisor exits and the service with it. Its own
-  supervisor starts the whole service again.
+  seconds): the supervisor exits and the service with it, with the reason
+  `{:servers_down, reason}`. Its own supervisor starts the whole service
+  again.
 - **The connection exits**: every export and the name go with it. The
   service stops, and each server stops by its own monitor, with a
   `:shutdown` reason. The service is started again by its supervisor, finds
@@ -387,6 +393,12 @@ object behind it. It is the order of GDBus, zbus and QtDBus
   supervisor that is restarting the connection, so it answers when the
   restart is over. If there is no bus to come back to, the service fails to
   start, as it does the first time.
+- **The connection is lost twice in 5 seconds**: the supervisor of `DBus`,
+  which is erlang-dbus's, allows one restart in that time, and exits. The
+  supervisor of the application then starts both `DBus` and the service
+  again, and a start of the service that comes before that of `DBus` fails
+  and counts too. One such event is within the 3 restarts in 5 seconds that a
+  supervisor allows by default, and not much more is.
 - **The service stops and the connection stays**: the servers stop and
   their exports go. The name stays with the connection, so a caller gets
   `UnknownObject`, not `ServiceUnknown`, until the service is back and gets
@@ -499,6 +511,7 @@ could send raise. The options are `interface:`, `path:`, `sender:` and
 | `test/dbus/error_test.exs` | `DBus.Error` and the modules made with it; a name that is not valid is refused |
 | `test/dbus/server_dispatch_test.exs` | every row of the two tables of §3.4, on `DBus.Server.Dispatch`, without a bus |
 | `test/dbus/server_test.exs` | a server started alone answers a client; a flagged call is not answered; a deferred call is answered from another process; a second server on the path does not start; descriptors of a refused call are closed |
+| `test/dbus/service_compile_test.exs` | each refusal of a service that does not compile |
 | `test/dbus/service_test.exs` | the *Done when* of #2, below; a name that is taken; a server restarted after a crash answers again |
 
 The *Done when* of #2, one test each in `service_test.exs`:
@@ -519,7 +532,8 @@ for Elixir `~> 1.18`, the oldest version CI runs.
 
 ## 7. Departures from the API design
 
-1. **The service does not dispatch.** Decision 2 and F3.1 say that it does.
+1. **The service does not dispatch.** Decision 2 and F3.1 said that it does,
+   and are reworded.
    Since erlang-dbus#50 the connection delivers each call to the server that
    exported its path, so the service is left with the name and the
    supervision. The rule the decision was written for holds: no application

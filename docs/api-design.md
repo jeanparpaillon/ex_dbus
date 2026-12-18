@@ -124,7 +124,9 @@ children = [
    [stage 4](#stage-4--generated-callbacks).
 2. **Process model.** One process per exported object. A server process
    therefore has exactly one object path, and its state is the object's state.
-   The service process only dispatches; it never runs application code.
+   The connection delivers each call to the server of its path, and the service
+   dispatches nothing: it supervises the servers and owns the name. It never
+   runs application code.
 3. **Naming.** The contract module is `DBus.Interface`. `DBus.Schema`, `node`,
    `import from`, `callback`, `getter` and `setter` are removed.
 4. **Standard interfaces.** `Introspectable`, `Properties` and
@@ -216,7 +218,7 @@ tests.
 ### Stage 3 — Service (`DBus.Service`)
 
 - **F3.1** Declarative `object path, server, args`. The service supervises its
-  servers and dispatches to them.
+  servers, and the connection delivers each call to the server of its path.
 - **F3.2** `Introspectable` and `Properties` served by ex_dbus for every
   exported object. `GetAll` calls `handle_get/3` once per readable property.
   `Peer` is erlang-dbus's (erlang-dbus#51).

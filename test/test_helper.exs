@@ -27,4 +27,19 @@ exclude =
     []
   end
 
+# The test tagged `:dbus_send` has another implementation of D-Bus call a service,
+# under the same rule.
+exclude =
+  cond do
+    System.find_executable("dbus-send") ->
+      exclude
+
+    System.get_env("CI") in [nil, "", "false"] ->
+      IO.warn("dbus-send is not on the PATH: the test that needs it cannot run.", [])
+      [:dbus_send | exclude]
+
+    true ->
+      Mix.raise("dbus-send is not on the PATH: the test that needs it cannot run.")
+  end
+
 ExUnit.start(exclude: exclude)

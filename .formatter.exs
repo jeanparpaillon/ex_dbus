@@ -1,6 +1,6 @@
-# The declarations of a contract (`DBus.Interface`), here and in a project that
-# has `import_deps: [:ex_dbus]`.
-locals_without_parens = [method: 1, method: 2, arg: 3]
+# The declarations of a contract (`DBus.Interface`) and of a service
+# (`DBus.Service`), here and in a project that has `import_deps: [:ex_dbus]`.
+locals_without_parens = [method: 1, method: 2, arg: 3, object: 2, object: 3]
 
 # Used by "mix format"
 [

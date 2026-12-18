@@ -6,11 +6,10 @@ Elixir DBus project
 The server side is being rewritten on
 [erlang-dbus](https://github.com/jeanparpaillon/erlang-dbus) 1.0: see
 [the API design](docs/api-design.md) and
-[the design of method calls](docs/method-calls.md). Until it is there, this
-branch connects to a bus, requests names, adds match rules, builds and reads
-messages (`DBus.Message`), declares interfaces (`DBus.Interface`) and serves
-an object with them (`DBus.Server`). It has no `DBus.Service` yet, to publish
-objects under a name.
+[the design of method calls](docs/method-calls.md). This branch declares
+interfaces (`DBus.Interface`), serves objects that implement their methods
+(`DBus.Server`) and publishes them under a name (`DBus.Service`). Properties,
+signals and introspection are still to come.
 
 `examples/dbus_tray_icon` is written for the previous API. It is not compiled,
 and does not work, until it is ported

@@ -15,7 +15,8 @@ defmodule DBus.Server do
       end
 
   `interfaces:` is the list of the contracts (`DBus.Interface`) the object
-  implements. `start_link/3` starts the process:
+  implements. An application publishes its servers with `DBus.Service`, which
+  starts them. `start_link/3` starts one alone:
 
       DBus.Server.start_link(Hello.Server, [greeting: "Hi"],
         conn: DBus.get_conn(:session),
