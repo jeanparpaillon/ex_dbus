@@ -99,17 +99,68 @@ defmodule DBus.RemoteObjectTest do
     end
   end
 
+  defmodule Lamp.Interface do
+    use DBus.Interface, name: "org.example.exdbus.Lamp"
+
+    property "Level", "u", :readwrite
+    property "Colors", "a(ys)", :readwrite
+    property "Extra", "v", :readwrite
+    property "Model", "s", :read
+    property "Key", "s", :write
+  end
+
+  defmodule Lamp.Other do
+    use DBus.Interface, name: "org.example.exdbus.Lamp"
+
+    property "Level", "i", :readwrite
+    property "Colors", "a(ys)", :readwrite
+    property "Missing", "s", :read
+  end
+
+  defmodule Lamp do
+    use DBus.Server, interfaces: [Lamp.Interface]
+
+    require DBus.Message
+
+    @impl true
+    def init(_args) do
+      extra = DBus.Message.dbus_variant(type: :int16, value: -3)
+      {:ok, %{"Level" => 1, "Colors" => [{7, "red"}], "Extra" => extra, "Model" => "L-1"}}
+    end
+
+    @impl true
+    def handle_method(_member, _args, _call, state), do: {:reply, [], state}
+
+    @impl true
+    def handle_get(name, _call, state), do: {:reply, Map.fetch!(state, name), state}
+
+    @impl true
+    def handle_set("Level", level, _call, state) when level > 9 do
+      {:error, "org.example.exdbus.Error.TooBright", "9 at most", state}
+    end
+
+    # The bare value of a variant has lost the type that the client gave it.
+    def handle_set("Extra", _value, call, state) do
+      [_interface, _name, typed] = DBus.Message.typed_args(call.message)
+      {:ok, %{state | "Extra" => DBus.Message.dbus_variant(typed, :value)}}
+    end
+
+    def handle_set(name, value, _call, state), do: {:ok, Map.put(state, name, value)}
+  end
+
   # The service is the connection under test, by its unique name, and the caller is
   # another program, unless a test says otherwise.
   setup %{client: client} do
     start_server("/hello", Hello.Server, greeting: "Hi")
     start_server("/probe", Probe, self())
+    start_server("/lamp", Lamp, [])
 
     service = DBus.Bus.unique_name(DBus.get_proxy(:session))
 
     {:ok,
      hello: RemoteObject.new(client.conn, service, "/hello"),
-     probe: RemoteObject.new(client.conn, service, "/probe")}
+     probe: RemoteObject.new(client.conn, service, "/probe"),
+     lamp: RemoteObject.new(client.conn, service, "/lamp")}
   end
 
   test "a method is called with the contract that its server uses", %{hello: hello} do
@@ -163,6 +214,84 @@ defmodule DBus.RemoteObjectTest do
                name: "org.example.exdbus.Error.Mute",
                message: "org.example.exdbus.Error.Mute"
              }
+    end
+  end
+
+  describe "a property" do
+    test "is read and written with the contract that its server uses", %{hello: hello} do
+      assert RemoteObject.get(hello, Hello.Interface, "Greeting") == {:ok, "Hi"}
+      assert RemoteObject.set(hello, Hello.Interface, "Greeting", "Hey") == :ok
+      assert RemoteObject.get(hello, Hello.Interface, "Greeting") == {:ok, "Hey"}
+      assert RemoteObject.get_all(hello, Hello.Interface) == {:ok, %{"Greeting" => "Hey"}}
+      assert RemoteObject.call(hello, Hello.Interface, "SayHello", ["Ada"]) == {:ok, ["Hey Ada"]}
+    end
+
+    test "has a value of any type, given and taken bare", %{lamp: lamp} do
+      assert RemoteObject.set(lamp, Lamp.Interface, "Level", 5) == :ok
+      assert RemoteObject.set(lamp, Lamp.Interface, "Colors", [{1, "a"}, {2, "b"}]) == :ok
+
+      assert RemoteObject.get_all(lamp, Lamp.Interface) ==
+               {:ok,
+                %{
+                  "Level" => 5,
+                  "Colors" => [{1, "a"}, {2, "b"}],
+                  "Extra" => -3,
+                  "Model" => "L-1"
+                }}
+    end
+
+    # The contract says that there is a variant, and the caller what it holds.
+    test "that is a variant is written with the type of what it holds", %{lamp: lamp} do
+      assert RemoteObject.get(lamp, Lamp.Interface, "Extra") == {:ok, -3}
+
+      extra = Message.dbus_variant(type: :string, value: "dim")
+      assert RemoteObject.set(lamp, Lamp.Interface, "Extra", extra) == :ok
+      assert RemoteObject.get(lamp, Lamp.Interface, "Extra") == {:ok, "dim"}
+    end
+
+    test "of another type than the contract is an error, and is left out", %{lamp: lamp} do
+      assert RemoteObject.get(lamp, Lamp.Other, "Level") == {:error, {:bad_reply, "u"}}
+
+      # `Extra` and `Model` are those of a service that is newer than the contract.
+      assert RemoteObject.get_all(lamp, Lamp.Other) == {:ok, %{"Colors" => [{7, "red"}]}}
+
+      assert {:error, %DBus.Error{name: "org.freedesktop.DBus.Error.InvalidArgs"}} =
+               RemoteObject.set(lamp, Lamp.Other, "Level", 2)
+
+      assert RemoteObject.get(lamp, Lamp.Interface, "Level") == {:ok, 1}
+    end
+
+    test "that the service refuses is its error, with its name", %{lamp: lamp} do
+      assert RemoteObject.set(lamp, Lamp.Interface, "Level", 10) ==
+               {:error,
+                %DBus.Error{name: "org.example.exdbus.Error.TooBright", message: "9 at most"}}
+
+      for {name, request} <- [
+            {"AccessDenied", &RemoteObject.get(&1, Lamp.Interface, "Key")},
+            {"PropertyReadOnly", &RemoteObject.set(&1, Lamp.Interface, "Model", "L-2")},
+            {"UnknownProperty", &RemoteObject.get(&1, Lamp.Other, "Missing")}
+          ] do
+        expected = "org.freedesktop.DBus.Error." <> name
+        assert {:error, %DBus.Error{name: ^expected}} = request.(lamp)
+      end
+    end
+
+    # The server would answer, and `:marshal` and `:unknown_property` say that it did not.
+    test "that the contract does not have, or a value that does not fit, is not sent", context do
+      lamp = context.lamp
+
+      assert RemoteObject.get(lamp, Lamp.Interface, "Missing") ==
+               {:error, {:unknown_property, "Missing"}}
+
+      assert RemoteObject.set(lamp, Lamp.Interface, "Missing", 1) ==
+               {:error, {:unknown_property, "Missing"}}
+
+      for value <- [-1, "1", nil] do
+        assert {:error, {:marshal, _reason}} =
+                 RemoteObject.set(lamp, Lamp.Interface, "Level", value)
+      end
+
+      assert RemoteObject.get(lamp, Lamp.Interface, "Level") == {:ok, 1}
     end
   end
 

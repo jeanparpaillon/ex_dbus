@@ -6,9 +6,12 @@ defmodule DBus.RemoteObject do
 
       {:ok, ["Hi Ada"]} = DBus.RemoteObject.call(hello, Hello.Interface, "SayHello", ["Ada"])
 
+      {:ok, "Hi"} = DBus.RemoteObject.get(hello, Hello.Interface, "Greeting")
+      :ok = DBus.RemoteObject.set(hello, Hello.Interface, "Greeting", "Hey")
+
   `Hello.Interface` is a `DBus.Interface`, and can be the module that the server uses.
-  The types of the arguments are those that it declares, and the reply is checked
-  against it.
+  The types of the arguments and of the properties are those that it declares, and what
+  the service answers is checked against it.
 
   ## It is data
 
@@ -48,14 +51,15 @@ defmodule DBus.RemoteObject do
     * `:timeout` when no reply came in time. The method may have run all the same;
     * `{:connection_down, reason}` when the connection ended before the reply came, and
       the method may have run; or when there is none;
-    * `{:bad_reply, signature}` when the reply has other types than the contract. The
-      method ran;
+    * `{:bad_reply, signature}` when the reply, or the value of a property, has other
+      types than the contract. The method ran;
 
   and, when nothing was sent:
 
-    * `{:unknown_method, name}` for a method that the contract does not have;
-    * `{:marshal, reason}` for arguments that do not fit the contract, or for a path that
-      is none;
+    * `{:unknown_method, name}` or `{:unknown_property, name}` for a member that the
+      contract does not have;
+    * `{:marshal, reason}` for arguments or a value that do not fit the contract, or for a
+      path that is none;
     * `{:invalid_destination, name}` for a destination that is not the name of a
       connection;
     * `{:unix_fd, name}` for a method that takes or returns a file descriptor. It is
@@ -71,7 +75,8 @@ defmodule DBus.RemoteObject do
       options = %{"reason" => DBus.Message.dbus_variant(type: :string, value: "Downloading")}
   """
   alias DBus.{Connection, Interface, Message, RPC}
-  alias DBus.Interface.Method
+  alias DBus.Interface.{Method, Property}
+  alias DBus.Interfaces.Properties
 
   require Logger
   require Message
@@ -100,6 +105,7 @@ defmodule DBus.RemoteObject do
           | {:connection_down, reason :: term()}
           | {:bad_reply, signature :: String.t()}
           | {:unknown_method, name :: String.t()}
+          | {:unknown_property, name :: String.t()}
           | {:marshal, reason :: term()}
           | {:invalid_destination, name :: term()}
           | {:unix_fd, name :: String.t()}
@@ -138,6 +144,95 @@ defmodule DBus.RemoteObject do
   @spec call(t(), interface :: module(), method :: String.t(), args :: [term()]) ::
           {:ok, values :: [term()]} | {:error, error()}
   def call(%__MODULE__{} = object, interface, method, args) when is_list(args) do
+    with {:ok, reply} <- request(object, interface, method, args), do: {:ok, values(reply)}
+  end
+
+  @doc """
+  Reads a property of a contract.
+
+      iex> DBus.RemoteObject.get(hello, Hello.Interface, "Greeting")
+      {:ok, "Hi"}
+
+  The module documentation lists the errors. The contract says who can read and write a
+  property, and it is the service that refuses.
+  """
+  @spec get(t(), interface :: module(), property :: String.t()) ::
+          {:ok, value :: term()} | {:error, error()}
+  def get(%__MODULE__{} = object, interface, name) do
+    with {:ok, property} <- fetch_property(interface, name),
+         {:ok, reply} <- request(object, Properties, "Get", [interface_name(interface), name]) do
+      [typed] = Message.typed_args(reply)
+      [value] = Message.args(reply)
+
+      with :ok <- check_type(typed, property), do: {:ok, value}
+    end
+  end
+
+  @doc """
+  Writes a property of a contract.
+
+      iex> DBus.RemoteObject.set(hello, Hello.Interface, "Greeting", "Hey")
+      :ok
+
+  `value` is the bare value: its type is that of the contract. The errors are those of
+  `get/3`.
+  """
+  @spec set(t(), interface :: module(), property :: String.t(), value :: term()) ::
+          :ok | {:error, error()}
+  def set(%__MODULE__{} = object, interface, name, value) do
+    with {:ok, %Property{dbus_type: type}} <- fetch_property(interface, name),
+         variant = Message.dbus_variant(type: type, value: value),
+         {:ok, _reply} <-
+           request(object, Properties, "Set", [interface_name(interface), name, variant]) do
+      :ok
+    end
+  end
+
+  @doc """
+  Reads all the properties of a contract, as a map of their names and values.
+
+      iex> DBus.RemoteObject.get_all(hello, Hello.Interface)
+      {:ok, %{"Greeting" => "Hi"}}
+
+  A property is not there when the service does not give it, when the contract does not
+  have it, as that of a newer service, or when its value has another type than the
+  contract: `get/3` says which.
+  """
+  @spec get_all(t(), interface :: module()) ::
+          {:ok, %{String.t() => term()}} | {:error, error()}
+  def get_all(%__MODULE__{} = object, interface) do
+    with {:ok, reply} <- request(object, Properties, "GetAll", [interface_name(interface)]) do
+      [typed] = Message.typed_args(reply)
+      [values] = Message.args(reply)
+
+      {:ok, Map.filter(values, fn {name, _value} -> declared?(interface, name, typed[name]) end)}
+    end
+  end
+
+  defp fetch_property(interface, name) do
+    with :error <- Interface.fetch_property(interface, name) do
+      {:error, {:unknown_property, name}}
+    end
+  end
+
+  defp declared?(interface, name, typed) do
+    case Interface.fetch_property(interface, name) do
+      {:ok, property} -> check_type(typed, property) == :ok
+      :error -> false
+    end
+  end
+
+  # The value of a property comes in a variant, which says its type.
+  defp check_type(Message.dbus_variant(type: type), %Property{dbus_type: type}), do: :ok
+
+  defp check_type(Message.dbus_variant(type: type), _property) do
+    {:error, {:bad_reply, Message.write_types([type])}}
+  end
+
+  defp interface_name(interface), do: interface.__dbus_interface__().name
+
+  # Returns the reply, whose types are those of the contract, or `:sent` when there is none.
+  defp request(object, interface, method, args) do
     with {:ok, method} <- fetch_method(interface, method),
          :ok <- check_destination(object.destination) do
       object
@@ -169,7 +264,7 @@ defmodule DBus.RemoteObject do
 
   defp message(object, interface, method, args) do
     Message.method_call(object.path, method.name,
-      interface: interface.__dbus_interface__().name,
+      interface: interface_name(interface),
       destination: object.destination,
       signature: method.in_types,
       args: args,
@@ -178,13 +273,13 @@ defmodule DBus.RemoteObject do
     )
   end
 
-  defp result(:ok, _method), do: {:ok, []}
+  defp result(:ok, _method), do: {:ok, :sent}
 
   defp result({:ok, reply}, %Method{out_signature: expected}) do
     close_fds(reply)
 
     case Message.signature(reply) do
-      ^expected -> {:ok, Message.args(reply)}
+      ^expected -> {:ok, reply}
       signature -> {:error, {:bad_reply, signature}}
     end
   end
@@ -199,6 +294,9 @@ defmodule DBus.RemoteObject do
   end
 
   defp result({:error, reason}, _method), do: {:error, reason}
+
+  defp values(:sent), do: []
+  defp values(reply), do: Message.args(reply)
 
   # The contract has no `h`, so nobody will look for them. A peer can attach some to any
   # reply, and a variant can hold one.
