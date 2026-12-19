@@ -214,6 +214,72 @@ defmodule DBus.RemoteObjectTest do
     end
   end
 
+  describe "the bus" do
+    test "is called through its contract", %{client: client} do
+      bus = RemoteObject.bus(:session)
+      unique = DBus.Bus.unique_name(client.bus)
+      name = "org.example.exdbus.RemoteObject"
+
+      assert Interfaces.Bus.name_has_owner(bus, name) == {:ok, false}
+      assert {:ok, :primary_owner} = DBus.Bus.request_name(client.bus, name)
+      assert Interfaces.Bus.name_has_owner(bus, name) == {:ok, true}
+      assert Interfaces.Bus.get_name_owner(bus, name) == {:ok, unique}
+      assert {:ok, names} = Interfaces.Bus.list_names(bus)
+      assert name in names and unique in names
+
+      # The two connections are of this process.
+      assert {:ok, pid} = Interfaces.Bus.get_connection_unix_process_id(bus, unique)
+      assert Integer.to_string(pid) == System.pid()
+
+      assert {:ok, %{"UnixUserID" => user, "ProcessID" => ^pid}} =
+               Interfaces.Bus.get_connection_credentials(bus, unique)
+
+      assert Interfaces.Bus.get_connection_unix_user(bus, unique) == {:ok, user}
+
+      assert {:ok, features} = Interfaces.Bus.features(bus)
+      assert Enum.all?(features, &is_binary/1)
+    end
+
+    test "answers with its own errors", %{client: client} do
+      bus = RemoteObject.bus(client.conn)
+
+      assert {:error, %DBus.Error{name: "org.freedesktop.DBus.Error.NameHasNoOwner"}} =
+               Interfaces.Bus.get_name_owner(bus, "org.example.exdbus.Nobody")
+
+      assert {:error, %DBus.Error{name: "org.freedesktop.DBus.Error.Failed"}} =
+               Interfaces.Bus.hello(bus)
+    end
+
+    # The names of the arguments are left out: the bus gives none.
+    test "has each member of the contract, with its types", %{client: client} do
+      {:ok, xml} = Interfaces.Introspectable.introspect(RemoteObject.bus(client.conn))
+      members = fn xml -> xml |> interface("org.freedesktop.DBus") |> MapSet.new(&types/1) end
+
+      contract = members.(DBus.Interface.to_xml(Interfaces.Bus))
+      assert MapSet.size(contract) == 24
+
+      # The signal came with dbus 1.15, and a bus may be older.
+      recent = {"signal", "ActivatableServicesChanged", nil, nil, []}
+      assert recent in contract
+      assert contract |> MapSet.delete(recent) |> MapSet.subset?(members.(xml))
+    end
+
+    defp interface(xml, name) do
+      {"node", _attributes, interfaces} = DBus.IntrospectionXml.parse(xml)
+      [members] = for {"interface", [{"name", ^name}], members} <- interfaces, do: members
+      members
+    end
+
+    defp types({kind, attributes, children}) do
+      attributes = Map.new(attributes)
+
+      args =
+        for {"arg", arg, []} <- children, do: {Map.new(arg)["direction"], Map.new(arg)["type"]}
+
+      {kind, attributes["name"], attributes["type"], attributes["access"], args}
+    end
+  end
+
   describe "an error" do
     test "that the handler returns or raises has its name and its text", %{probe: probe} do
       assert fail(probe, "return") ==

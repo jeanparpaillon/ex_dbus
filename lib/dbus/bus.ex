@@ -5,6 +5,9 @@ defmodule DBus.Bus do
   Every function takes the proxy of the bus, `DBus.get_proxy/1`. A name and a
   rule belong to the connection of that proxy, and go with it.
 
+  What the bus knows of the other programs, such as who has a name, is asked through its
+  contract, `DBus.Interfaces.Bus`.
+
   It is `:dbus_bus`, of erlang-dbus, for Elixir.
   """
 

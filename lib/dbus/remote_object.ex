@@ -130,6 +130,15 @@ defmodule DBus.RemoteObject do
   end
 
   @doc """
+  The bus itself, which `DBus.Interfaces.Bus` is the contract of.
+
+      iex> DBus.Interfaces.Bus.name_has_owner(DBus.RemoteObject.bus(:session), "org.example.Hello")
+      {:ok, true}
+  """
+  @spec bus(DBus.address() | pid()) :: t()
+  def bus(bus), do: new(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus")
+
+  @doc """
   Calls a method of a contract, and waits for its reply.
 
   `args` has one element for each `:in` argument of the method, and `values` one for each
