@@ -21,6 +21,8 @@ defmodule DBus.BusCase do
   require DBus.Message
 
   @timeout 5_000
+  # Read when this is compiled: Mix is not an application of the library, for Dialyzer.
+  @mix_env to_charlist(Mix.env())
 
   using do
     quote do
@@ -122,7 +124,7 @@ defmodule DBus.BusCase do
         :exit_status,
         :stderr_to_stdout,
         args: ["-c", "exec " <> command],
-        env: [{~c"MIX_ENV", to_charlist(Mix.env())}]
+        env: [{~c"MIX_ENV", @mix_env}]
       ])
 
     {:os_pid, pid} = Port.info(port, :os_pid)
