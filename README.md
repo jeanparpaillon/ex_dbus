@@ -25,7 +25,7 @@ It needs Elixir 1.18 or later, OTP 27 or later, and a C compiler.
 ```elixir
 def deps do
   [
-    {:ex_dbus, github: "jeanparpaillon/ex_dbus", branch: "next"}
+    {:ex_dbus, github: "jeanparpaillon/ex_dbus", branch: "main"}
   ]
 end
 ```
@@ -132,7 +132,7 @@ children = [
 ```
 
 These four blocks are
-[`examples/hello.exs`](https://github.com/jeanparpaillon/ex_dbus/blob/next/examples/hello.exs).
+[`examples/hello.exs`](https://github.com/jeanparpaillon/ex_dbus/blob/main/examples/hello.exs).
 From a clone of this repository:
 
 ```sh
@@ -548,15 +548,15 @@ bus = DBus.RemoteObject.bus(:session)
 introspection of an object: they come later in
 [the story](https://github.com/jeanparpaillon/ex_dbus/issues/1).
 
-The design of the whole is in [the API design](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md),
-[the design of method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md),
-[that of introspection](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/introspection.md),
-[that of properties](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/properties.md),
-[that of signals](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/signals.md),
-[that of file descriptors](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/file-descriptors.md),
-[that of names](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/names.md),
-[that of the client](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/client.md) and
-[that of receiving signals](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/receiving-signals.md).
+The design of the whole is in [the API design](https://github.com/jeanparpaillon/ex_dbus/blob/main/docs/api-design.md),
+[the design of method calls](https://github.com/jeanparpaillon/ex_dbus/blob/main/docs/method-calls.md),
+[that of introspection](https://github.com/jeanparpaillon/ex_dbus/blob/main/docs/introspection.md),
+[that of properties](https://github.com/jeanparpaillon/ex_dbus/blob/main/docs/properties.md),
+[that of signals](https://github.com/jeanparpaillon/ex_dbus/blob/main/docs/signals.md),
+[that of file descriptors](https://github.com/jeanparpaillon/ex_dbus/blob/main/docs/file-descriptors.md),
+[that of names](https://github.com/jeanparpaillon/ex_dbus/blob/main/docs/names.md),
+[that of the client](https://github.com/jeanparpaillon/ex_dbus/blob/main/docs/client.md) and
+[that of receiving signals](https://github.com/jeanparpaillon/ex_dbus/blob/main/docs/receiving-signals.md).
 
 ## Running the tests
 

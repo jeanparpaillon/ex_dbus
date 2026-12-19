@@ -9,7 +9,7 @@ mix run --no-halt examples/tray_icon.exs
 ```
 
 The code below is that of
-[`examples/tray_icon.exs`](https://github.com/jeanparpaillon/ex_dbus/blob/next/examples/tray_icon.exs),
+[`examples/tray_icon.exs`](https://github.com/jeanparpaillon/ex_dbus/blob/main/examples/tray_icon.exs),
 all of it. The [README](../README.md) presents the three layers on a smaller service, and comes first.
 
 ## What a tray expects
