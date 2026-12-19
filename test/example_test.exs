@@ -10,7 +10,7 @@ defmodule DBus.ExampleTest.Readme do
   end
 
   # The code of the section on calling an object: before its subsections, or in the one
-  # that has this title.
+  # that has this title. The second module of tests runs it.
   def calling(title \\ nil) do
     [_before, section] = "README.md" |> File.read!() |> String.split("\n## Calling an object\n")
     [section | _next] = String.split(section, "\n## ", parts: 2)
@@ -33,9 +33,10 @@ defmodule DBus.ExampleTest do
     assert Enum.join(Readme.blocks("elixir"), "\n") == CodeBlocks.script("examples/hello.exs")
   end
 
-  test "the rules for coding agents show examples/hello.exs" do
+  test "the rules for coding agents show a call of the README, and examples/hello.exs" do
+    calling = Readme.calling() ++ Readme.calling("When a call fails")
     blocks = "usage-rules.md" |> File.read!() |> CodeBlocks.blocks("elixir")
-    assert Enum.join(blocks, "\n") == CodeBlocks.script("examples/hello.exs")
+    assert blocks == [Enum.join(calling, "\n"), CodeBlocks.script("examples/hello.exs")]
   end
 
   test "the guide of the tray icon shows examples/tray_icon.exs" do

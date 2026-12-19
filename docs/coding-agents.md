@@ -5,9 +5,8 @@
 [its own document](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/coding-agents.md),
 and the order of the two in
 [the plan](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/plans/usage-rules.md)
-**State:** agreed on 2026-12-19, in tasks 13.1 and 13.2
-([#39](https://github.com/jeanparpaillon/ex_dbus/issues/39) and [#40](https://github.com/jeanparpaillon/ex_dbus/issues/40))
-**Baseline:** `next` at `fd5d36c`, usage_rules 1.3.1, ex_doc 0.40.5
+**State:** in place since [#39](https://github.com/jeanparpaillon/ex_dbus/issues/39) and
+[#40](https://github.com/jeanparpaillon/ex_dbus/issues/40), tried with usage_rules 1.3.1
 
 A package may ship a file, `usage-rules.md`, that tells a coding agent how to use it.
 [usage_rules](https://usage-rules.hexdocs.pm/readme.html) gathers those of the dependencies of a
@@ -21,29 +20,20 @@ usage_rules: [file: "AGENTS.md", usage_rules: [:ex_dbus]]
 ```
 
 After `mix usage_rules.sync`, an agent that is asked to expose the application on D-Bus writes a
-contract, a server and a service. It does not write for `ex_dbus` 0.1, which is what Hex has and
-has nothing in common with this one.
+contract, a server and a service, and calls another program through a contract too. It does not
+write for `ex_dbus` 0.1, which is what Hex has and has nothing in common with this one.
 
-It works today from a git dependency: usage_rules reads the directory of the dependency, wherever it
-comes from. Publishing on Hex is not needed, and stays undecided.
+It works from a git dependency: usage_rules reads the directory of the dependency, wherever it comes
+from. Publishing on Hex is not needed, and stays undecided.
+
+usage_rules reads only the dependencies that a project lists itself, so the rules of `dbus` do not
+come with those of `ex_dbus`. This file says what its reader needs of the values of erlang-dbus.
 
 Out of scope: a dependency on usage_rules, and the guides for people.
 
-## 2. What was found
+## 2. Design
 
-Tried with copies of both repositories, and a new project that depends on this one.
-
-- **The rules of `dbus` do not come with those of `ex_dbus`.** Only the dependencies that a project
-  lists itself are read. So this file says what its reader needs of the values of erlang-dbus.
-- `mix docs --warnings-as-errors` passes today. With the file among the `extras`, it fails on a
-  function that does not exist, and on a module that is hidden.
-- CI does not run it: ex_doc is a dependency of `:dev` only, and CI runs in `:test`.
-- A fenced block of code is checked by nothing. `test/example_test.exs` already compares those of the
-  README with `examples/hello.exs`.
-
-## 3. Design
-
-### 3.1 One file
+### 2.1 One file
 
 `usage-rules.md`, at the root, in the `files` of the package and in the `extras` of the
 documentation. No sub-rules and no skills: who takes the rules of all their dependencies gets
@@ -52,7 +42,7 @@ everything anyway, and usage_rules makes a skill of the file for who asks.
 At most 150 lines, code included. A line stays if an agent gets it wrong without it. No relative
 link: the file is read from another project.
 
-### 3.2 What it says
+### 2.2 What it says
 
 | Subject | The rule |
 |---|---|
@@ -68,38 +58,26 @@ link: the file is read from another project.
 | The name | Requested last, by the service. Never with `DBus.Bus` as well. `when_taken:` and `notify:` for what happens next |
 | Variants | `DBus.Message.dbus_variant/1` states the type. A bare string in a variant goes as an array of bytes |
 | Tests | `DBus.Server.Testing`, without a bus |
-| Calling a service | Through its contract, with `DBus.RemoteObject`, in the process that waits. An object that calls itself waits for itself |
+| Calling a service | Through its contract, with `DBus.RemoteObject`, in the process that waits. An object that calls itself waits for itself. By hand only for a file descriptor ([#41](https://github.com/jeanparpaillon/ex_dbus/issues/41)) |
 | Not there | Receiving signals through a contract ([#9](https://github.com/jeanparpaillon/ex_dbus/issues/9)), `ObjectManager`, objects added at run time. Say so rather than invent it |
 
-The client ([client.md](client.md)) came before 13.1, which so says that a service is called through
-its contract, in one rule. 13.2 says how.
+The rule on calling a service has the code of the README that makes a call, reads and writes a
+property, and looks at an error ([client.md](client.md)). The file ends with `examples/hello.exs`.
 
-Then the four blocks of `examples/hello.exs`.
-
-### 3.3 What keeps it true
+### 2.3 What keeps it true
 
 - **The names.** CI runs `mix docs --warnings-as-errors`, with `MIX_ENV=dev`, on one line of its
-  matrix. It checks the rest of the documentation too, which CI does not do today.
-- **The code.** The test that compares the README with `examples/hello.exs` compares this file too.
-  The example runs on a bus in CI.
+  matrix. It checks the rest of the documentation too.
+- **The code.** Nothing reads a fenced block, neither ex_doc nor usage_rules.
+  `test/example_test.exs` compares those of this file with the README and with
+  `examples/hello.exs`, which it runs on a bus.
 - **The rest is prose.** A task that changes what the README tells an application to write changes
   this file too. #9 is the next one.
 
-## 4. Checked against the model
+## 3. Checked against the model
 
 1. **Repository and layer.** A file of the package. No module of `lib/` changes.
 2. **Specification, public API, processes, wire.** Nothing changes.
 3. **The chain.** Nothing is needed of erlang-dbus, and `mix.lock` does not move.
-4. **Failure.** A rule that is wrong is worse than none, for an agent follows it: hence §3.3.
-5. **Tests and docs.** §3.3.
-
-## 5. Tasks
-
-A new workstream, **13 — ex_dbus: usage rules**. Each task passes
-`mix compile --warnings-as-errors`, `mix format --check-formatted`, `dbus-run-session -- mix test`,
-`mix credo --strict`, `mix dialyzer` and `mix docs --warnings-as-errors`.
-
-| Task | Outcome | Requires |
-|---|---|---|
-| 13.1 | `usage-rules.md` says how to serve an object, and CI fails when it names a function that does not exist or shows other code than the example (§3.1 to §3.3) | none |
-| 13.2 | The rules say how to call a service, and the README how to give them to an agent | 13.1, and 8.24 and 11.5, which edit the README; 11.5 completes the client |
+4. **Failure.** A rule that is wrong is worse than none, for an agent follows it: hence §2.3.
+5. **Tests and docs.** §2.3.

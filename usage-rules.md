@@ -2,7 +2,7 @@
 
 `ex_dbus` exposes an Elixir application on D-Bus, and calls the services of others. These rules are for the
 version that they come with. The documentation is in the `lib/` beside this file: read that of
-`DBus.Interface`, `DBus.Server` and `DBus.Service` before you write one.
+`DBus.Interface`, `DBus.Server` and `DBus.Service` before you write one, and of `DBus.RemoteObject` to call.
 
 - **This is not `ex_dbus` 0.1.** `ExDBus.Service`, its `schema:` and its `router:` are gone, with every `ExDBus`
   module, `DBus.Schema` and `DBus.Router`. Do not write from memory.
@@ -12,8 +12,7 @@ version that they come with. The documentation is in the `lib/` beside this file
 
 - **The contract**, `use DBus.Interface`: methods, properties and signals, with their D-Bus types. No object
   path, and no code.
-- **The server**, `use DBus.Server`: the handlers and the state of **one** object, in a process of its own. It
-  knows neither its path nor the bus name.
+- **The server**, `use DBus.Server`: the handlers and the state of **one** object, in a process. No path, no name.
 - **The service**, `use DBus.Service`: the bus name, and which server is at which path. No handler.
 - Start `{DBus, [:session]}`, or `:system`, once for each bus, then the service with `bus: :session`, in the
   supervision tree of the application. The service stops with its connection, and its supervisor starts it again.
@@ -64,13 +63,35 @@ version that they come with. The documentation is in the `lib/` beside this file
 ## Tests
 
 - `DBus.Server.Testing.call/5`, `DBus.Server.Testing.get/4` and `DBus.Server.Testing.set/5` run a handler without
-  a bus. A signal is then a message to the test: `{:dbus_signal, Hello.Interface, "Greeted", ["Ada"]}`.
-- With a bus: `dbus-run-session -- mix test`.
+  a bus. A signal is then a message to the test: `{:dbus_signal, Hello.Interface, "Greeted", ["Ada"]}`. What needs
+  a bus has one with `dbus-run-session -- mix test`.
 
 ## Calling a service
 
-- Through a contract too, with a `DBus.RemoteObject`, and not with a message built by hand. An object that calls
-  itself waits for itself.
+- Through a contract too: that of the server, or one that you write from `busctl introspect`, with only the
+  members that you call. It has a function for each method and property, named in snake case. Build a message by
+  hand only for a method that takes or returns a file descriptor, and send it with `DBus.RPC.call_message/3`.
+- A method returns `:ok` without an `:out` argument, `{:ok, value}` with one, `{:ok, {a, b}}` with several.
+- The process that calls waits for the reply, 5 seconds or the `timeout:` of the remote object. A handler that
+  calls holds its object, and **an object that calls itself** waits for itself: call from a task.
+
+```elixir
+hello = DBus.RemoteObject.new(:session, "org.example.Hello", "/org/example/Hello")
+
+{:ok, "Hi Ada"} = Hello.Interface.say_hello(hello, "Ada")
+
+{:ok, "Hi"} = Hello.Interface.greeting(hello)
+:ok = Hello.Interface.set_greeting(hello, "Hey")
+{:ok, "Hey Ada"} = Hello.Interface.say_hello(hello, "Ada")
+
+case Hello.Interface.say_hello(hello, "Ada") do
+  {:ok, message} -> message
+  {:error, %DBus.Error{name: "org.freedesktop.DBus.Error.ServiceUnknown"}} -> "Nobody is there"
+  {:error, %DBus.Error{message: text}} -> "It refused: #{text}"
+  {:error, :timeout} -> "It may still do it"
+  {:error, reason} -> "It failed: #{inspect(reason)}"
+end
+```
 
 ## Not there
 
@@ -94,9 +115,7 @@ defmodule Hello.Interface do
     arg "name", "s"
   end
 end
-```
 
-```elixir
 defmodule Hello.Server do
   use DBus.Server, interfaces: [Hello.Interface]
 
@@ -115,17 +134,13 @@ defmodule Hello.Server do
   @impl true
   def handle_set("Greeting", value, _call, state), do: {:ok, %{state | greeting: value}}
 end
-```
 
-```elixir
 defmodule Hello.Service do
   use DBus.Service, name: "org.example.Hello"
 
   object "/org/example/Hello", Hello.Server, greeting: "Hi"
 end
-```
 
-```elixir
 children = [
   {DBus, [:session]},
   {Hello.Service, bus: :session}

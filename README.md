@@ -33,6 +33,34 @@ end
 For `mix format` to keep the declarations below without parentheses, add
 `import_deps: [:ex_dbus]` to the `.formatter.exs` of the project.
 
+## With a coding agent
+
+The package has a file of rules for coding agents, `usage-rules.md`: what is easy to get
+wrong, and that this is not the `ex_dbus` 0.1 that an agent may know.
+[usage_rules](https://hexdocs.pm/usage_rules) puts it in the `AGENTS.md` of the project, or
+in its `CLAUDE.md`. It is one more dependency:
+
+```elixir
+{:usage_rules, "~> 1.3", only: :dev, runtime: false}
+```
+
+and an entry in `project/0`, in `mix.exs`:
+
+```elixir
+usage_rules: [file: "AGENTS.md", usage_rules: [:ex_dbus]]
+```
+
+This shows what it is about to write, and asks. Run it again after an update of `ex_dbus`:
+
+```sh
+mix deps.get
+mix usage_rules.sync
+```
+
+Where nobody can answer, as in a script, it needs `--yes`.
+
+Without usage_rules, tell the agent to read `deps/ex_dbus/usage-rules.md`.
+
 ## Serving an object
 
 It takes three modules. The **contract** is the interface: its properties, its
