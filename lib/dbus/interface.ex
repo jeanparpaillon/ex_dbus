@@ -82,7 +82,8 @@ defmodule DBus.Interface do
     * a type with an `h`: a property cannot hold a file descriptor.
 
   `c:DBus.Server.handle_get/3` gives their values, and `c:DBus.Server.handle_set/4`
-  takes new ones. Telling a client that one changed is not there yet.
+  takes new ones. The clients are told of a change after a `Set`, and when the server
+  calls `DBus.Server.properties_changed/2`.
 
   ## XML
 

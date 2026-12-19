@@ -14,6 +14,7 @@ defmodule DBus.Server.Dispatch do
   alias DBus.Interfaces.Properties
   alias DBus.Introspection
   alias DBus.Message
+  alias DBus.Server.Emitter
 
   require Logger
   require Message
@@ -164,6 +165,44 @@ defmodule DBus.Server.Dispatch do
     end
   end
 
+  @doc """
+  Says what to tell of properties that have new values, from the policy of each: the
+  values to send, as variants, and the names to send without their value.
+
+  A property that says nothing is in neither. If one of the names cannot be announced,
+  none is.
+  """
+  @spec changes(module(), interface :: module(), values :: %{String.t() => term()}) ::
+          {:ok, changed :: %{String.t() => term()}, invalidated :: [String.t()]}
+          | {:error,
+             {:unknown_interface, module()}
+             | {:unknown_property, String.t()}
+             | {:constant_property, String.t()}}
+  def changes(module, interface, values) do
+    with :ok <- check_declared(module, interface),
+         properties = interface.__dbus_interface__().properties,
+         :ok <- check_changing(properties, Map.keys(values)) do
+      given = Enum.filter(properties, &is_map_key(values, &1.name))
+
+      changed =
+        for %Property{emits_changed: true} = property <- given,
+            into: %{},
+            do: {property.name, variant(property, values[property.name])}
+
+      {:ok, changed, for(%Property{emits_changed: :invalidates} = p <- given, do: p.name)}
+    end
+  end
+
+  defp check_changing(properties, names) do
+    Enum.find_value(names, :ok, fn name ->
+      case Enum.find(properties, &(&1.name == name)) do
+        nil -> {:error, {:unknown_property, name}}
+        %Property{emits_changed: :const} -> {:error, {:constant_property, name}}
+        _property -> nil
+      end
+    end)
+  end
+
   defp check_declared(module, interface) do
     if interface in module.__dbus_interfaces__(),
       do: :ok,
@@ -312,6 +351,10 @@ defmodule DBus.Server.Dispatch do
 
   `GetAll` leaves out a property whose getter fails, whichever way: the caller would
   otherwise get none of the others. Each getter has the state the one before returned.
+
+  A `Set` that the setter accepted is announced here, before it is answered. The caller
+  gets the error of what keeps it from being announced, though the property is written,
+  and the state is the one the setter returned.
   """
   @spec run(module(), action(), Call.t(), state) ::
           {:reply, values :: [term()], state}
@@ -348,12 +391,43 @@ defmodule DBus.Server.Dispatch do
   end
 
   def run(module, {:set, property, value}, %Call{} = call, state) do
-    rescuing("setter of #{call.interface}.#{property.name}", call, state, fn ->
-      property.name
-      |> module.handle_set(value, call, state)
-      |> check_set_return!(module)
-    end)
+    result =
+      rescuing("setter of #{call.interface}.#{property.name}", call, state, fn ->
+        property.name
+        |> module.handle_set(value, call, state)
+        |> check_set_return!(module)
+      end)
+
+    with {:reply, [], state} <- result, do: announce_set(module, property, call, state)
   end
+
+  # The value is the getter's, and not the one that was given: a setter may round it,
+  # and the clients are to have what `Get` gives.
+  defp announce_set(module, %Property{emits_changed: true} = property, call, state) do
+    with {:reply, value, state} <- get(module, property, call, state) do
+      changed = %{property.name => variant(property, value)}
+      announced(Emitter.announce(call.interface, changed, []), property, call, state)
+    end
+  end
+
+  defp announce_set(_module, %Property{emits_changed: :invalidates} = property, call, state) do
+    announced(Emitter.announce(call.interface, %{}, [property.name]), property, call, state)
+  end
+
+  defp announce_set(_module, _property, _call, state), do: {:reply, [], state}
+
+  # The getter gave a value that does not fit the contract.
+  defp announced({:error, {:marshal, reason}}, property, call, state) do
+    Logger.error(
+      "The new value of #{call.interface}.#{property.name} on #{call.path} could not be " <>
+        "announced: #{inspect(reason)}"
+    )
+
+    {:error, @failed, "The change could not be announced.", state}
+  end
+
+  # An ended connection has nobody to tell, nor to answer.
+  defp announced(_result, _property, _call, state), do: {:reply, [], state}
 
   defp get(module, property, call, state) do
     rescuing("getter of #{call.interface}.#{property.name}", call, state, fn ->

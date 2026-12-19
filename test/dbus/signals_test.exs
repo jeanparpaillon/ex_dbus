@@ -5,6 +5,8 @@ defmodule DBus.SignalsTest do
   alias DBus.Message
   alias DBus.Server
 
+  require Message
+
   defmodule Printer.Interface do
     use DBus.Interface, name: "org.example.exdbus.Printer"
 
@@ -42,6 +44,42 @@ defmodule DBus.SignalsTest do
     end
   end
 
+  defmodule Lamp.Interface do
+    use DBus.Interface, name: "org.example.exdbus.Lamp"
+
+    property "Level", "u", :readwrite
+    property "Color", "s", :readwrite, emits_changed: :invalidates
+    property "Uptime", "u", :readwrite, emits_changed: false
+    property "Broken", "s", :readwrite
+  end
+
+  # The level is bounded.
+  defmodule Lamp do
+    use DBus.Server, interfaces: [Lamp.Interface]
+
+    @impl true
+    def init(_args), do: {:ok, %{"Level" => 1, "Color" => "red", "Uptime" => 0}}
+
+    @impl true
+    def handle_method(_member, _args, _call, state), do: {:reply, [], state}
+
+    @impl true
+    def handle_get("Broken", _call, _state), do: raise("no light")
+    def handle_get(name, _call, state), do: {:reply, state[name], state}
+
+    @impl true
+    def handle_set("Level", level, _call, state), do: {:ok, %{state | "Level" => min(level, 9)}}
+    def handle_set(name, value, _call, state), do: {:ok, Map.put(state, name, value)}
+
+    @impl true
+    def handle_info({:changed, values}, state) do
+      :ok = Server.properties_changed(Lamp.Interface, values)
+      {:noreply, Map.merge(state, values)}
+    end
+  end
+
+  @lamp "org.example.exdbus.Lamp"
+  @properties "org.freedesktop.DBus.Properties"
   @path "/org/example/exdbus/Signals"
   @printer "org.example.exdbus.Printer"
 
@@ -174,14 +212,68 @@ defmodule DBus.SignalsTest do
     assert_receive {:DOWN, ^ref, :process, _pid, {:shutdown, {:connection_down, _}}}, 5_000
   end
 
+  describe "PropertiesChanged" do
+    setup do
+      {:ok, server: start_server(Lamp, nil)}
+    end
+
+    test "follows a Set with the value that Get gives, before the reply",
+         %{client: client, name: name} do
+      args = [@lamp, "Level", Message.dbus_variant(type: :uint32, value: 12)]
+      opts = [interface: @properties, destination: name, signature: "ssv", args: args]
+      {:ok, serial} = Connection.send(client.conn, Message.method_call(@path, "Set", opts))
+
+      conn = client.conn
+      assert_receive {:dbus, ^conn, type, _serial, first}, 5_000
+      assert {type, Message.path(first)} == {:signal, @path}
+
+      assert {Message.interface(first), Message.member(first)} ==
+               {@properties, "PropertiesChanged"}
+
+      assert Message.signature(first) == "sa{sv}as"
+      level = Message.dbus_variant(type: :uint32, value: 9)
+      assert Message.typed_args(first) == [@lamp, %{"Level" => level}, []]
+
+      assert_receive {:dbus, ^conn, :method_return, _serial, reply}, 5_000
+      assert {Message.reply_serial(reply), Message.args(reply)} == {serial, []}
+    end
+
+    # The property that says nothing is set first, and the first signal is the next one's.
+    test "has the name alone for :invalidates, and is not sent for false",
+         %{client: client, name: name} do
+      assert set(client, name, "Uptime", :uint32, 3) == {:ok, :undefined}
+      assert set(client, name, "Color", :string, "blue") == {:ok, :undefined}
+
+      assert client |> next_signal() |> Message.args() == [@lamp, %{}, ["Color"]]
+    end
+
+    test "is not sent when the getter fails, whose error the client gets",
+         %{client: client, name: name} do
+      assert {:error, {"org.freedesktop.DBus.Error.Failed", _text}} =
+               set(client, name, "Broken", :string, "a")
+
+      assert set(client, name, "Level", :uint32, 2) == {:ok, :undefined}
+      assert client |> next_signal() |> Message.args() == [@lamp, %{"Level" => 2}, []]
+    end
+
+    test "is sent for a change that starts in the application",
+         %{client: client, name: name, server: server} do
+      send(server, {:changed, %{"Level" => 5, "Color" => "blue", "Uptime" => 1}})
+      assert client |> next_signal() |> Message.args() == [@lamp, %{"Level" => 5}, ["Color"]]
+
+      assert call(client, name, @path, @properties, "Get", "ss", [@lamp, "Level"]) == {:ok, 5}
+    end
+
+    @tag :busctl
+    test "is in the introspection data", %{name: name} do
+      assert introspect(name, @properties) =~ ~r/^\.PropertiesChanged +signal +sa\{sv\}as +- +-$/m
+    end
+  end
+
   @tag :busctl
   test "busctl introspect lists the signals", %{name: name} do
     start_server(Printer, nil)
-
-    {output, 0} =
-      System.cmd("busctl", ["--user", "introspect", name, @path, @printer],
-        stderr_to_stdout: true
-      )
+    output = introspect(name, @printer)
 
     assert output =~ ~r/^\.Printed +signal +su +- +-$/m
     assert output =~ ~r/^\.Idle +signal +- +- +-$/m
@@ -193,6 +285,21 @@ defmodule DBus.SignalsTest do
       start: {Server, :start_link, [module, args, [conn: DBus.get_conn(:session), path: @path]]},
       restart: :temporary
     })
+  end
+
+  defp set(client, name, property, type, value) do
+    args = [@lamp, property, Message.dbus_variant(type: type, value: value)]
+    call(client, name, @path, @properties, "Set", "ssv", args)
+  end
+
+  defp introspect(name, interface) do
+    {output, status} =
+      System.cmd("busctl", ["--user", "introspect", name, @path, interface],
+        stderr_to_stdout: true
+      )
+
+    assert status == 0, output
+    output
   end
 
   # The bus sends a connection the signal of its own name, whatever its rules.

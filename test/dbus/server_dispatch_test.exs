@@ -90,7 +90,7 @@ defmodule DBus.ServerDispatchTest do
     use DBus.Interface, name: "org.example.exdbus.Player"
 
     property "Title", "s", :read
-    property "Volume", "d", :readwrite
+    property "Volume", "d", :readwrite, emits_changed: false
     property "Key", "s", :write
     property "Shared", "u", :read
     property "Mixed", "s", :read
@@ -99,8 +99,8 @@ defmodule DBus.ServerDispatchTest do
   defmodule Again do
     use DBus.Interface, name: "org.example.exdbus.Again"
 
-    property "Count", "u", :readwrite
-    property "Any", "v", :readwrite
+    property "Count", "u", :readwrite, emits_changed: false
+    property "Any", "v", :readwrite, emits_changed: false
   end
 
   defmodule Radio do
@@ -170,7 +170,48 @@ defmodule DBus.ServerDispatchTest do
     def handle_info(msg, fun), do: {:noreply, fun.(msg)}
   end
 
+  defmodule Lamp do
+    use DBus.Interface, name: "org.example.exdbus.Lamp"
+
+    property "Model", "s", :read, emits_changed: :const
+    property "Level", "u", :readwrite
+    property "Color", "s", :readwrite, emits_changed: :invalidates
+    property "Uptime", "u", :readwrite, emits_changed: false
+    property "Code", "s", :write
+    property "Name", "s", :read
+    property "Size", "u", :read, emits_changed: :invalidates
+  end
+
+  # The setter bounds the level. What `get` gives is the state's to say, when it says it.
+  defmodule Light do
+    use DBus.Server, interfaces: [Lamp]
+
+    @impl true
+    def handle_method(_member, _args, _call, state), do: {:reply, [], state}
+
+    @impl true
+    def handle_get("Level", call, %{get: get}), do: get.(call)
+
+    def handle_get("Level", call, state) do
+      {:reply, state.level, Map.put(state, :read_for, {call.interface, call.member})}
+    end
+
+    @impl true
+    def handle_set("Level", 13, _call, state) do
+      {:error, "org.example.Error.Unlucky", "Not this one", %{state | level: 12}}
+    end
+
+    def handle_set("Level", level, _call, state), do: {:ok, %{state | level: min(level, 100)}}
+    def handle_set(_name, _value, _call, state), do: {:ok, state}
+
+    @impl true
+    def handle_info({interface, values}, _state) do
+      {:noreply, Server.properties_changed(interface, values)}
+    end
+  end
+
   @introspectable "org.freedesktop.DBus.Introspectable"
+  @lamp "org.example.exdbus.Lamp"
   @properties "org.freedesktop.DBus.Properties"
   @player "org.example.exdbus.Player"
   @radio "org.example.exdbus.Radio"
@@ -869,9 +910,110 @@ defmodule DBus.ServerDispatchTest do
     end
   end
 
+  describe "a Set that the setter accepts" do
+    test "is announced with the value of the getter, which keeps the state" do
+      assert {:ok, %{level: 100, read_for: {@lamp, "Set"}}} = light("Level", 250)
+      assert announced() == [[@lamp, %{"Level" => 100}, []]]
+    end
+
+    test "is announced without its value, or not at all, if the contract says so" do
+      assert light("Color", "red") == {:ok, %{level: 1}}
+      assert announced() == [[@lamp, %{}, ["Color"]]]
+
+      for {name, value} <- [{"Uptime", 3}, {"Code", "a"}] do
+        assert light(name, value) == {:ok, %{level: 1}}
+        assert announced() == []
+      end
+    end
+
+    test "gives the error of the getter, with the state of the setter, and is not announced" do
+      returned = fn _call -> {:error, "org.example.Error.Broken", "No light", :broken} end
+
+      assert light("Level", 2, %{level: 1, get: returned}) ==
+               {:error, "org.example.Error.Broken", "No light", :broken}
+
+      raised = fn _call -> raise "the bulb" end
+
+      log =
+        capture_log(fn ->
+          assert {:error, @failed, "The method call failed.", %{level: 2}} =
+                   light("Level", 2, %{level: 1, get: raised})
+        end)
+
+      assert log =~ "The getter of #{@lamp}.Level on / raised"
+      assert log =~ "the bulb"
+      assert announced() == []
+    end
+
+    test "is Failed when the value of the getter does not fit the contract" do
+      wrong = fn _call -> {:reply, "two", %{level: 2}} end
+
+      log =
+        capture_log(fn ->
+          assert light("Level", 2, %{level: 1, get: wrong}) ==
+                   {:error, @failed, "The change could not be announced.", %{level: 2}}
+        end)
+
+      assert log =~ "The new value of #{@lamp}.Level on / could not be announced"
+      assert announced() == []
+    end
+  end
+
+  test "a Set that the setter refuses is not announced" do
+    assert {:error, "org.example.Error.Unlucky", _text, %{level: 12}} = light("Level", 13)
+    assert announced() == []
+  end
+
+  describe "DBus.Server.properties_changed" do
+    test "sends what the contract says of each, in one signal" do
+      values = %{"Size" => 3, "Name" => "é", "Level" => 2, "Uptime" => 1, "Color" => "red"}
+      assert changed(Lamp, Map.put(values, "Code", "a")) == :ok
+      assert announced() == [[@lamp, %{"Level" => 2, "Name" => "é"}, ["Color", "Size"]]]
+    end
+
+    test "sends nothing when there is nothing to say" do
+      for values <- [%{}, %{"Uptime" => 1}, %{"Uptime" => 1, "Code" => "a"}] do
+        assert changed(Lamp, values) == :ok
+        assert announced() == []
+      end
+    end
+
+    test "sends nothing when one of them cannot be announced, and says why" do
+      for {interface, values, reason} <- [
+            {Player, %{"Title" => "a"}, {:unknown_interface, Player}},
+            {Lamp, %{"Nope" => 1}, {:unknown_property, "Nope"}},
+            {Lamp, %{Level: 1}, {:unknown_property, :Level}},
+            {Lamp, %{"Model" => "b"}, {:constant_property, "Model"}}
+          ] do
+        assert changed(interface, Map.put(values, "Level", 2)) == {:error, reason}
+      end
+
+      assert {:error, {:marshal, _reason}} = changed(Lamp, %{"Level" => "two", "Color" => "red"})
+      assert Server.properties_changed(Lamp, %{"Level" => 2}) == {:error, :not_serving}
+      assert announced() == []
+    end
+  end
+
   test "use DBus.Server without contracts does not compile" do
     assert_raise ArgumentError, ~r/interfaces:/, fn ->
       Code.compile_string("defmodule DBus.ServerDispatchTest.None do\nuse DBus.Server\nend")
+    end
+  end
+
+  defp light(name, value, state \\ %{level: 1}), do: Testing.set(Light, state, name, value)
+
+  defp changed(interface, values) do
+    {:noreply, result} = Testing.info(Light, nil, {interface, values})
+    result
+  end
+
+  # The arguments of each `PropertiesChanged` so far.
+  defp announced do
+    receive do
+      {:dbus_signal, DBus.Interfaces.Properties, "PropertiesChanged", args} ->
+        [args | announced()]
+    after
+      0 -> []
     end
   end
 

@@ -166,7 +166,7 @@ defmodule DBus.IntrospectionTest do
   end
 
   # The members and types are those of the specification, "Standard Interfaces".
-  test "the standard interfaces have their methods" do
+  test "the standard interfaces have their members" do
     for {member, signatures} <- [
           {"Get", {"ss", "v"}},
           {"Set", {"ssv", ""}},
@@ -175,6 +175,9 @@ defmodule DBus.IntrospectionTest do
       assert {:ok, method} = Interface.fetch_method(DBus.Interfaces.Properties, member)
       assert {method.in_signature, method.out_signature} == signatures
     end
+
+    assert {:ok, %{signature: "sa{sv}as"}} =
+             Interface.fetch_signal(DBus.Interfaces.Properties, "PropertiesChanged")
 
     assert {:ok, %{in_signature: "", out_signature: "s"}} =
              Interface.fetch_method(DBus.Interfaces.Introspectable, "Introspect")

@@ -15,6 +15,11 @@ defmodule DBus.Server.Testing do
       DBus.Server.Testing.call(Hello.Server, state, "SayHello", ["Ada"])
       assert_received {:dbus_signal, Hello.Interface, "Greeted", ["Ada"]}
 
+  A change of property is one too, after `set/5` as after a `Set`, with bare values:
+
+      assert_received {:dbus_signal, DBus.Interfaces.Properties, "PropertiesChanged",
+                       ["org.example.Hello", %{"Greeting" => "Hey"}, []]}
+
   One that has a destination is `{:dbus_signal, interface, name, args, destination}`.
   """
   alias DBus.Message
@@ -166,7 +171,8 @@ defmodule DBus.Server.Testing do
                DBus.Server.Testing.set(Hello.Server, %{greeting: "Hi"}, "Greeting", "Hey")
 
   The result is what the setter returned, or the error that the caller gets, as for
-  `call/5`.
+  `call/5`. It may be the error of the getter, which gives the value to announce: the
+  property is then written all the same.
 
   The options are those of `get/4`, and `:signature`, the type of the value. It is that
   of the contract by default. Another one is how to see a value refused:

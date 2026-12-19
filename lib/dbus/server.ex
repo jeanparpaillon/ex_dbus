@@ -76,8 +76,20 @@ defmodule DBus.Server do
   the caller names no interface, a name that several contracts have. A getter that
   raises is logged here too.
 
-  Nothing tells the clients that a value has changed yet, whatever the `emits_changed:`
-  of the contract.
+  The clients are told of a new value with the signal `PropertiesChanged`. What it says
+  is the `emits_changed:` of the contract: the value, the name alone, or nothing.
+
+  After a `Set` that the setter accepted, the server sends it by itself, before the
+  reply. The value is that of `c:handle_get/3`, as a client would read it. If the getter
+  fails, the caller of `Set` gets its error and nobody is told of the change, though the
+  property is written.
+
+  For any other change, the application calls `properties_changed/2`:
+
+      def handle_info({:locale, greeting}, state) do
+        :ok = DBus.Server.properties_changed(Hello.Interface, %{"Greeting" => greeting})
+        {:noreply, %{state | greeting: greeting}}
+      end
 
   ## Signals
 
@@ -176,6 +188,9 @@ defmodule DBus.Server do
   of the property, which tells two contracts that share a name apart. `call.member` is
   `"Get"` or `"GetAll"`.
 
+  It is `"Set"` when the property has just been written, and its new value is about to be
+  sent to every client, and not only to `call.sender`.
+
   It answers at once: there is no `{:noreply, state}`. A value that takes time to
   obtain is kept in the state. An error, returned or raised, is as that of
   `c:handle_method/4`.
@@ -191,7 +206,8 @@ defmodule DBus.Server do
   type of what is inside is in `DBus.Message.typed_args/1` of `call.message`.
   `call.interface` is the interface of the property, and `call.member` is `"Set"`.
 
-  `{:ok, state}` tells the caller that it is done. It answers at once, as
+  `{:ok, state}` tells the caller that it is done, and the other clients that the
+  property has changed, as its `emits_changed:` says. It answers at once, as
   `c:handle_get/3` does, and an error is as that of `c:handle_method/4`: raising leaves
   the state as it was.
   """
@@ -317,6 +333,38 @@ defmodule DBus.Server do
           :ok | {:error, reason :: term()}
   def emit(interface, signal, args, opts \\ []) when is_list(args) do
     Emitter.emit(interface, signal, args, Keyword.validate!(opts, [:destination]))
+  end
+
+  @doc """
+  Tells the clients that properties have new values.
+
+      DBus.Server.properties_changed(Hello.Interface, %{"Greeting" => "Salut"})
+
+  It is for the changes that start in the application. The server announces those of a
+  `Set` by itself.
+
+  It is called from a callback, as `emit/4`, and sends at once. `values` has the new value
+  of each property, which is to be what `c:handle_get/3` gives from now on. What is sent of
+  each is the `emits_changed:` of the contract:
+
+  | `emits_changed:` | What the clients get |
+  |---|---|
+  | `true` | the name and the value |
+  | `:invalidates` | the name |
+  | `false`, for a `:write` property too | nothing |
+
+  All of them are in one signal. When none has anything to say, there is no signal, and the
+  result is `:ok`.
+
+  `{:error, reason}` says that nothing was sent, for any of them. Besides the reasons of
+  `emit/4`, it is `{:unknown_property, name}`, or `{:constant_property, name}` for one
+  that is `:const`. A value that does not fit the contract is `{:marshal, reason}`, if it
+  is one that is sent.
+  """
+  @spec properties_changed(interface :: module(), values :: %{String.t() => term()}) ::
+          :ok | {:error, reason :: term()}
+  def properties_changed(interface, values) when is_map(values) do
+    Emitter.properties_changed(interface, values)
   end
 
   defp answer(call, reply) do

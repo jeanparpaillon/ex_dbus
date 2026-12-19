@@ -8,6 +8,8 @@ defmodule DBus.Server.Emitter do
   # runs the test.
 
   alias DBus.Connection
+  alias DBus.Interface
+  alias DBus.Interfaces.Properties
   alias DBus.Message
   alias DBus.Server.Dispatch
 
@@ -46,6 +48,38 @@ defmodule DBus.Server.Emitter do
          {:ok, signal} <- Dispatch.fetch_signal(module, interface, name),
          :ok <- check_destination(opts) do
       send_signal(conn, path, interface, signal, args, opts)
+    end
+  end
+
+  @doc """
+  Tells the clients that properties have new values, as
+  `DBus.Server.properties_changed/2` says.
+  """
+  @spec properties_changed(interface :: module(), values :: %{String.t() => term()}) ::
+          :ok | {:error, reason :: term()}
+  def properties_changed(interface, values) do
+    with {:ok, {module, _conn, _path}} <- object(),
+         {:ok, changed, invalidated} <- Dispatch.changes(module, interface, values) do
+      announce(interface.__dbus_interface__().name, changed, invalidated)
+    end
+  end
+
+  @doc """
+  Sends `PropertiesChanged` for an interface: the new values, as variants, and the names
+  of the properties whose value is not sent. With neither, it sends nothing.
+  """
+  @spec announce(
+          interface :: String.t(),
+          changed :: %{String.t() => term()},
+          invalidated :: [String.t()]
+        ) :: :ok | {:error, reason :: term()}
+  def announce(_interface, changed, []) when changed == %{}, do: :ok
+
+  def announce(interface, changed, invalidated) do
+    {:ok, signal} = Interface.fetch_signal(Properties, "PropertiesChanged")
+
+    with {:ok, {_module, conn, path}} <- object() do
+      send_signal(conn, path, Properties, signal, [interface, changed, invalidated], [])
     end
   end
 
