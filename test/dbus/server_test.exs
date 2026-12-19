@@ -21,6 +21,10 @@ defmodule DBus.ServerTest do
       arg "count", "u", :out
     end
 
+    method "BareList" do
+      arg "options", "a{sv}", :out
+    end
+
     method "Write" do
       arg "to", "h", :in
     end
@@ -57,6 +61,11 @@ defmodule DBus.ServerTest do
 
     def handle_method("TooMany", [], _call, state), do: {:reply, ["one"], state}
     def handle_method("WrongType", [], _call, state), do: {:reply, ["one"], state}
+
+    # Nothing says that the list is an `as`. Taken for text, it would be sent as "ab".
+    def handle_method("BareList", [], _call, state) do
+      {:reply, [%{"tags" => ["a", "b"]}], state}
+    end
 
     def handle_method("Write", [fd], _call, state) do
       :ok = DBus.BusCase.write(fd, "from the handler")
@@ -229,7 +238,7 @@ defmodule DBus.ServerTest do
        %{client: client, name: name} do
     start_server(Probe, self())
 
-    for member <- ["TooMany", "WrongType"] do
+    for member <- ["TooMany", "WrongType", "BareList"] do
       log =
         capture_log(fn ->
           assert call(client, name, @path, @probe, member) ==

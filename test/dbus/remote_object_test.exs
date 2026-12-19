@@ -25,6 +25,10 @@ defmodule DBus.RemoteObjectTest do
       arg "number", "u", :out
     end
 
+    method "Configure" do
+      arg "options", "a{sv}", :in
+    end
+
     method "Fail" do
       arg "how", "s", :in
     end
@@ -92,6 +96,11 @@ defmodule DBus.RemoteObjectTest do
     defp handle("Count", [], _call, state), do: {:reply, [state.count], state}
     defp handle("Split", [{text, number}], _call, state), do: {:reply, [text, number], state}
     defp handle("Loud", [], _call, state), do: {:reply, ["loud"], state}
+
+    defp handle("Configure", [_options], call, state) do
+      send(state.test, {:configured, DBus.Message.typed_args(call.message)})
+      {:reply, [], state}
+    end
 
     defp handle("Fail", ["return"], _call, state) do
       {:error, "org.example.exdbus.Error.Returned", "returned", state}
@@ -449,6 +458,20 @@ defmodule DBus.RemoteObjectTest do
     end
 
     assert RemoteObject.call(probe, contract, "Count", []) == {:ok, [1]}
+  end
+
+  # Taken for text, the first list would reach the service as "ab". The count says that the
+  # service was not called for any.
+  test "a list in a variant is sent with its type, or not at all", %{probe: probe} do
+    for bare <- [["a", "b"], [], ~c"ab"] do
+      assert {:error, {:marshal, _reason}} = Probe.Interface.configure(probe, %{"tags" => bare})
+    end
+
+    assert Probe.Interface.count(probe) == {:ok, 1}
+
+    tags = Message.dbus_variant(type: {:array, :string}, value: ["a", "b"])
+    assert Probe.Interface.configure(probe, %{"tags" => tags}) == :ok
+    assert_receive {:configured, [%{"tags" => ^tags}]}, @timeout
   end
 
   test "a reply of other types than the contract is an error", %{probe: probe} do

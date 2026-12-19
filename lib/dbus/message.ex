@@ -36,8 +36,11 @@ defmodule DBus.Message do
       require DBus.Message
       DBus.Message.dbus_variant(type: :uint32, value: 3)
 
-  Without one, a binary is sent as a string, an integer with a type chosen from its value, and
-  a map is refused.
+  Without one, a binary is sent as a string, and an integer with a type chosen from its value.
+  A list and a map are refused, and what holds them is not sent: a call, a signal or a reply.
+  Their type is stated too:
+
+      DBus.Message.dbus_variant(type: {:array, :string}, value: ["a", "b"])
 
   It is `:dbus_message` and the builders of erlang-dbus, for Elixir.
   """

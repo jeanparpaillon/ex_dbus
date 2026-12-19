@@ -104,10 +104,12 @@ defmodule DBus.RemoteObject do
 
       require DBus.Message
       timeout = DBus.Message.dbus_variant(type: :uint32, value: 30)
-      options = %{"reason" => "Downloading", "timeout" => timeout}
+      tags = DBus.Message.dbus_variant(type: {:array, :string}, value: ["a", "b"])
+      options = %{"reason" => "Downloading", "timeout" => timeout, "tags" => tags}
 
-  Bytes are a binary too, and need their type, `{:array, :byte}`. Without it they are sent as a
-  string, or refused when they are not a valid one.
+  A list or a map without its type is refused, with `{:error, {:marshal, reason}}`. Bytes are a
+  binary too, and need their type, `{:array, :byte}`. Without it they are sent as a string, or
+  refused when they are not a valid one.
   """
   alias DBus.{Connection, Descriptors, Interface, Message, RPC}
   alias DBus.Interface.{Method, Property}

@@ -54,7 +54,9 @@ Tried on 2026-12-19, with a draft of §3 on a private bus. The existing tests pa
 - **What a variant holds has a type that no contract gives.** A client meets it at once: 253
   methods of the survey below take a variant, most of them in options, `a{sv}`. A bare string was
   sent as `ay`, and is sent as `s` since
-  [erlang-dbus#116](https://github.com/jeanparpaillon/erlang-dbus/issues/116) (11.9).
+  [erlang-dbus#116](https://github.com/jeanparpaillon/erlang-dbus/issues/116) (11.9). A list was
+  joined into a string, and is refused without its type since
+  [erlang-dbus#118](https://github.com/jeanparpaillon/erlang-dbus/issues/118) (11.10).
 
 The rule for the names of the functions (§3.2) was tried on what runs on one Ubuntu desktop:
 240 interfaces, with 1208 methods and 2295 properties.
