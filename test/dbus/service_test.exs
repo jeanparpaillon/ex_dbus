@@ -184,11 +184,15 @@ defmodule DBus.ServiceTest do
       assert say_hello(client) == {:ok, "Hi Ada"}
     end
 
-    # The name stays with the connection: the caller is answered by it.
+    # The connection stays, and answers to its unique name.
     test "the objects go with the service, which can be started again", %{client: client} do
+      unique = owner(client)
       :ok = stop_supervised(Service)
 
-      assert {:error, {"org.freedesktop.DBus.Error.UnknownObject", _text}} = say_hello(client)
+      assert {:error, {"org.freedesktop.DBus.Error.ServiceUnknown", _text}} = say_hello(client)
+
+      assert {:error, {"org.freedesktop.DBus.Error.UnknownObject", _text}} =
+               call(client, unique, @hello_path, @hello, "SayHello", "s", ["Ada"])
 
       start_supervised!({Service, bus: :session})
       assert say_hello(client) == {:ok, "Hi Ada"}

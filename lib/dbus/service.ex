@@ -45,7 +45,12 @@ defmodule DBus.Service do
   connection ends, since the exports and the name end with it. Its supervisor
   starts it again, on the new connection.
 
-  When the service stops alone, the name stays with the connection.
+  ## Stop
+
+  A service that stops alone, its connection staying, gives its name back first, to
+  the next program that waits for it if there is one. Its servers then finish with the
+  calls that they have received, for 5 seconds at most, and stop. A reply that was put
+  off (`DBus.Server.reply/2`) is not waited for.
 
   ## Formatting
 
@@ -57,10 +62,15 @@ defmodule DBus.Service do
   alias DBus.Bus
   alias DBus.Server
 
+  require Logger
+
   @typedoc """
   `:bus` is an address, as `DBus.start_link/1` takes it. It is required.
   """
   @type option() :: {:bus, DBus.address()}
+
+  # For the servers to finish with their calls, all of them together.
+  @finish_timeout 5_000
 
   @name :__dbus_service_name__
   @paths :__dbus_service_paths__
@@ -174,11 +184,13 @@ defmodule DBus.Service do
     # and `terminate/2` runs when this process is told to stop.
     Process.flag(:trap_exit, true)
 
+    name = module.__dbus_name__()
+
     with {:ok, conn, proxy} <- fetch_bus(bus),
          monitor = Process.monitor(conn),
          {:ok, servers} <- start_servers(module.__dbus_objects__(), conn),
-         :ok <- request_name(proxy, module.__dbus_name__(), servers) do
-      {:ok, %{monitor: monitor, servers: servers}}
+         :ok <- request_name(proxy, name, servers) do
+      {:ok, %{monitor: monitor, proxy: proxy, servers: servers, name: name}}
     else
       {:error, reason} -> {:stop, reason}
     end
@@ -197,7 +209,16 @@ defmodule DBus.Service do
   def handle_info(_msg, service), do: {:noreply, service}
 
   @impl GenServer
-  def terminate(_reason, service), do: stop_servers(service.servers)
+  # The name went with the connection, and nobody can be answered any more.
+  def terminate({:shutdown, {:connection_down, _reason}}, service) do
+    stop_servers(service.servers)
+  end
+
+  def terminate(_reason, service) do
+    release_name(service.proxy, service.name)
+    service.servers |> servers() |> Server.finish(@finish_timeout)
+    stop_servers(service.servers)
+  end
 
   defp fetch_bus(bus) do
     conn = DBus.get_conn(bus)
@@ -241,6 +262,29 @@ defmodule DBus.Service do
         stop_servers(servers)
         {:error, {:name, name, reason}}
     end
+  end
+
+  defp release_name(proxy, name) do
+    case Bus.release_name(proxy, name) do
+      {:ok, _reply} -> :ok
+      {:error, reason} -> log_unreleased(name, reason)
+    end
+  catch
+    # The connection ends at the same time, and the proxy with it.
+    :exit, reason -> log_unreleased(name, reason)
+  end
+
+  defp log_unreleased(name, reason) do
+    Logger.warning("The name #{name} could not be released: #{inspect(reason)}")
+  end
+
+  defp servers(supervisor) do
+    for {_path, server, _type, _modules} <- Supervisor.which_children(supervisor),
+        is_pid(server),
+        do: server
+  catch
+    # They crashed too often, and the supervisor has stopped.
+    :exit, _reason -> []
   end
 
   defp stop_servers(servers) do

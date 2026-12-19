@@ -154,6 +154,8 @@ defmodule DBus.Server do
   alias DBus.Server.Emitter
   alias DBus.Server.Reply
 
+  @finish :__dbus_finish__
+
   @type state() :: term()
 
   @type option() :: {:conn, Connection.connection()} | {:path, String.t()}
@@ -367,6 +369,19 @@ defmodule DBus.Server do
     Emitter.properties_changed(interface, values)
   end
 
+  @doc false
+  # Has each server finish with the calls that it has received, and waits for them until
+  # the timeout, which is for all. One that does not answer is left as it is.
+  @spec finish([pid()], timeout :: non_neg_integer()) :: :ok
+  def finish(servers, timeout) do
+    deadline = {:abs, System.monotonic_time(:millisecond) + timeout}
+
+    # All are asked before any is waited for.
+    servers
+    |> Enum.map(&:gen_server.send_request(&1, @finish))
+    |> Enum.each(&:gen_server.receive_response(&1, deadline))
+  end
+
   defp answer(call, reply) do
     case Reply.try_send(call.conn, call.message, reply) do
       {:exit, reason} -> {:error, reason}
@@ -388,6 +403,10 @@ defmodule DBus.Server do
       {:error, reason} -> {:stop, reason}
     end
   end
+
+  # Its place in the mailbox is after the calls that came before.
+  @impl GenServer
+  def handle_call(@finish, _from, server), do: {:reply, :ok, server}
 
   @impl GenServer
   def handle_info({:dbus, _conn, :method_call, _serial, message}, server) do

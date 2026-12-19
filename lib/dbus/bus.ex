@@ -19,6 +19,8 @@ defmodule DBus.Bus do
           | :in_queue
           | :exists
 
+  @type release_name_reply :: :released | :non_existent | :not_owner
+
   @typedoc """
   A match rule: a list of restrictions, where a missing key matches anything, or
   the rule as D-Bus writes it, sent to the bus unchanged.
@@ -56,6 +58,32 @@ defmodule DBus.Bus do
   @spec request_name(GenServer.server(), String.t(), [request_name_option()]) ::
           {:ok, request_name_reply()} | {:error, term()}
   defdelegate request_name(bus, name, options), to: :dbus_bus
+
+  @doc """
+  Give a well-known name back, or stop waiting for it.
+
+  The next connection that waits for the name gets it. `{:ok, reply}` is one of:
+
+    * `:released` - the connection owned the name, or waited for it;
+    * `:not_owner` - it did neither, and another connection owns the name;
+    * `:non_existent` - nobody owns the name.
+
+  The name is the connection's: it is taken from all that is served under it. A
+  `DBus.Service` releases its own when it stops.
+  """
+  @spec release_name(GenServer.server(), String.t()) ::
+          {:ok, release_name_reply()} | {:error, term()}
+  defdelegate release_name(bus, name), to: :dbus_bus
+
+  @doc """
+  The unique name of the connection, such as `":1.42"`.
+
+  The bus gives it when the connection is made, and the next connection has another
+  one. The objects of the connection are reached by it, whether they have a well-known
+  name or not.
+  """
+  @spec unique_name(GenServer.server()) :: String.t()
+  defdelegate unique_name(bus), to: :dbus_bus
 
   @doc """
   Ask the bus for the messages a rule matches.
