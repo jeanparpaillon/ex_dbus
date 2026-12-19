@@ -58,6 +58,10 @@ defmodule DBus.Connection do
   exported.
 
   A path has one process: a second one gets `{:error, {:already_exported, pid}}`.
+  On a connection that `DBus` started, the subtree at `/` is taken, by the process
+  that answers on the paths above the objects. An object at `/`, and a subtree at any
+  other path, can be exported.
+
   The export lasts as long as the process and as the connection.
 
   Export the objects first and request the name last: in the other order, a

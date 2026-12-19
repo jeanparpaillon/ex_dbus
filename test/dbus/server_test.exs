@@ -6,8 +6,6 @@ defmodule DBus.ServerTest do
   alias DBus.Message
   alias DBus.Server
 
-  require Message
-
   defmodule Probe.Interface do
     use DBus.Interface, name: "org.example.exdbus.Probe"
 
@@ -359,7 +357,10 @@ defmodule DBus.ServerTest do
       start_server(Hello.Server, [])
 
       assert {{:error, {"org.freedesktop.DBus.Error.InvalidArgs", _text}}, other_end} =
-               call_with_socket(client, name, @hello, "SayHello", signature: "h", args: [0])
+               call_with_socket(client, name, @path, @hello, "SayHello",
+                 signature: "h",
+                 args: [0]
+               )
 
       assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
     end
@@ -368,7 +369,10 @@ defmodule DBus.ServerTest do
       start_server(Hello.Server, [])
 
       assert {{:ok, "Hello Ada"}, other_end} =
-               call_with_socket(client, name, @hello, "SayHello", signature: "s", args: ["Ada"])
+               call_with_socket(client, name, @path, @hello, "SayHello",
+                 signature: "s",
+                 args: ["Ada"]
+               )
 
       assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
     end
@@ -380,6 +384,7 @@ defmodule DBus.ServerTest do
                call_with_socket(
                  client,
                  name,
+                 @path,
                  "org.freedesktop.DBus.Introspectable",
                  "Introspect",
                  []
@@ -392,7 +397,7 @@ defmodule DBus.ServerTest do
       start_server(Probe, self())
 
       assert {{:ok, :undefined}, other_end} =
-               call_with_socket(client, name, @probe, "Write", signature: "h", args: [0])
+               call_with_socket(client, name, @path, @probe, "Write", signature: "h", args: [0])
 
       assert :socket.recv(other_end, 16, 5_000) == {:ok, "from the handler"}
     end
@@ -419,31 +424,5 @@ defmodule DBus.ServerTest do
                    5_000
 
     message
-  end
-
-  defp call_with_socket(client, name, interface, member, opts) do
-    {given, other_end} = socket_pair()
-    {:ok, fd} = :socket.getopt(given, {:otp, :fd})
-
-    message =
-      @path
-      |> Message.method_call(member, [interface: interface, destination: name] ++ opts)
-      |> Message.dbus_message(fds: [fd])
-
-    result = DBus.RPC.call(client.conn, message, 5_000)
-    :ok = :socket.close(given)
-    {result, other_end}
-  end
-
-  defp socket_pair do
-    {:ok, listener} = :socket.open(:inet, :stream, :tcp)
-    :ok = :socket.bind(listener, %{family: :inet, addr: :loopback, port: 0})
-    :ok = :socket.listen(listener)
-    {:ok, address} = :socket.sockname(listener)
-    {:ok, given} = :socket.open(:inet, :stream, :tcp)
-    :ok = :socket.connect(given, address)
-    {:ok, other_end} = :socket.accept(listener, 5_000)
-    :ok = :socket.close(listener)
-    {given, other_end}
   end
 end

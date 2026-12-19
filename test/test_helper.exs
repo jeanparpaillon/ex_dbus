@@ -27,19 +27,19 @@ exclude =
     []
   end
 
-# The test tagged `:dbus_send` has another implementation of D-Bus call a service,
-# under the same rule.
-exclude =
-  cond do
-    System.find_executable("dbus-send") ->
-      exclude
+# The tests tagged `:dbus_send` and `:busctl` have another implementation of D-Bus
+# call a service, under the same rule.
+missing =
+  for {tag, program} <- [dbus_send: "dbus-send", busctl: "busctl"],
+      System.find_executable(program) == nil do
+    message = "#{program} is not on the PATH: the tests that need it cannot run."
 
-    System.get_env("CI") in [nil, "", "false"] ->
-      IO.warn("dbus-send is not on the PATH: the test that needs it cannot run.", [])
-      [:dbus_send | exclude]
-
-    true ->
-      Mix.raise("dbus-send is not on the PATH: the test that needs it cannot run.")
+    if System.get_env("CI") in [nil, "", "false"] do
+      IO.warn(message, [])
+      tag
+    else
+      Mix.raise(message)
+    end
   end
 
-ExUnit.start(exclude: exclude)
+ExUnit.start(exclude: missing ++ exclude)

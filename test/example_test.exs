@@ -40,9 +40,10 @@ defmodule DBus.ExampleTest.Bus do
   # It starts another VM.
   @moduletag timeout: 120_000
   @moduletag :dbus_send
+  @moduletag :busctl
 
   test "the commands of the README start the example and call it", %{client: client} do
-    [run, call] = Readme.blocks("sh")
+    [run, call, introspect] = Readme.blocks("sh")
 
     :ok = Connection.subscribe(client.conn)
     rule = [type: :signal, member: "NameOwnerChanged", arg: {0, "org.example.Hello"}]
@@ -55,6 +56,9 @@ defmodule DBus.ExampleTest.Bus do
       {output, status} = System.cmd("sh", ["-c", call], stderr_to_stdout: true)
       assert {status, output =~ ~s(string "Hi Ada")} == {0, true}, output
     end
+
+    {output, status} = System.cmd("sh", ["-c", introspect], stderr_to_stdout: true)
+    assert {status, output =~ ~r/^\.SayHello +method /m} == {0, true}, output
   end
 
   # `exec`, for the process of the port to be the VM, and not a shell that would

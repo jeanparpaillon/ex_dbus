@@ -101,7 +101,15 @@ dbus-send --session --print-reply --dest=org.example.Hello \
   /org/example/Hello org.example.Hello.SayHello string:Ada
 ```
 
-It prints the reply, which ends with `string "Hi Ada"`.
+It prints the reply, which ends with `string "Hi Ada"`. The object describes itself
+to a tool that asks, with nothing to add:
+
+```sh
+busctl --user introspect org.example.Hello /org/example/Hello
+```
+
+It lists `.SayHello` under `org.example.Hello`. `busctl --user tree org.example.Hello`
+and D-Feet find the object by its name alone.
 
 A handler that takes its time delays the calls to its object only. A server that
 crashes is started again without the others. When the connection is lost, the
@@ -116,8 +124,9 @@ it, and the object goes on serving.
 | The call | The caller gets | Answered by |
 |---|---|---|
 | is to a name that nobody owns | `ServiceUnknown` | the bus |
-| is to a path that nobody serves | `UnknownObject` | the connection |
-| is to `org.freedesktop.DBus.Peer` (`Ping`, `GetMachineId`) | its reply | the connection |
+| is to `org.freedesktop.DBus.Peer` (`Ping`, `GetMachineId`), on any path | its reply | the connection |
+| is to a path that leads to no object | `UnknownObject` | `DBus` |
+| is to a path above an object, such as `/org` | the names below it for `Introspect`, `UnknownInterface` or `UnknownMethod` for the rest | `DBus` |
 | is to `org.freedesktop.DBus.Introspectable` (`Introspect`) | the contracts of the object, as XML | the server |
 | names an interface the object does not have | `UnknownInterface` | the server |
 | names a method the interface does not have | `UnknownMethod` | the server |
@@ -180,15 +189,15 @@ end
 
 | What | Issue |
 |---|---|
-| Introspection of the paths above an object: `busctl introspect` shows an object whose path it is given, but `busctl tree` and D-Feet do not find it from `/` | [#3](https://github.com/jeanparpaillon/ex_dbus/issues/3) |
 | Properties | [#4](https://github.com/jeanparpaillon/ex_dbus/issues/4) |
 | Signals sent by a server | [#5](https://github.com/jeanparpaillon/ex_dbus/issues/5) |
 | Releasing the name, and knowing that it was lost | [#6](https://github.com/jeanparpaillon/ex_dbus/issues/6) |
 | Calling the service of another program through its contract | [#8](https://github.com/jeanparpaillon/ex_dbus/issues/8) |
 | Receiving the signals of another program | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
 
-The design is in [the API design](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md) and
-[the design of method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md).
+The design is in [the API design](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md),
+[the design of method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md) and
+[that of introspection](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/introspection.md).
 
 ## Running the tests
 
@@ -197,8 +206,8 @@ dbus-run-session -- mix test
 ```
 
 The tests that cross a bus are excluded, with a warning, when
-`DBUS_SESSION_BUS_ADDRESS` is not set, and those that call `dbus-send` when it is
-not installed. When `CI` is set, the run fails instead.
+`DBUS_SESSION_BUS_ADDRESS` is not set, and those that call `dbus-send` or `busctl`
+when it is not installed. When `CI` is set, the run fails instead.
 
 ## Tray icons
 

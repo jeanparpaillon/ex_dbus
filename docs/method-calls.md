@@ -70,8 +70,8 @@ Out of scope, each with its owner:
 | The tray-icon example on this API | [#7](https://github.com/jeanparpaillon/ex_dbus/issues/7) |
 | Objects added at run time, subtrees, `ObjectManager`, generated callbacks | *Later* in the story |
 
-A served object answers `Introspect` since #3, whose design is in
-[introspection](introspection.md).
+A served object answers `Introspect` since #3, and so do the paths above it. The
+design is in [introspection](introspection.md).
 
 ## 2. Today
 
@@ -100,11 +100,12 @@ A served object answers `Introspect` since #3, whose design is in
 ### 3.1 The wrappers
 
 Each module is the Elixir face of one erlang-dbus module, and adds nothing to
-what it does.
+what it does. `DBus` is the exception since #3: it starts one more process, which
+answers on the paths above the objects ([introspection](introspection.md), §3.5).
 
 | ex_dbus | Wraps | Change |
 |---|---|---|
-| `DBus` | `:dbus` | `start_link/1,2`, `get_conn/1`, `get_proxy/1` and `stop/1` delegate. `child_spec/1` stays, so `{DBus, [:session]}` does. `get_conn/1` and `get_proxy/1` return a pid or `nil` |
+| `DBus` | `:dbus` | `start_link/1,2`, `get_conn/1`, `get_proxy/1` and `stop/1` delegate; `start_link/1,2` then adds `DBus.Tree`. `child_spec/1` stays, so `{DBus, [:session]}` does. `get_conn/1` and `get_proxy/1` return a pid or `nil` |
 | `DBus.Connection` | `:dbus_connection` | gains `export/2,3`, `unexport/2` and `reply/3`. Moves from `lib/connection.ex` to `lib/dbus/connection.ex` |
 | `DBus.Bus` | `:dbus_bus` | `request_name/2,3`, `add_match/2` and `remove_match/2`, on the pid `DBus.get_proxy/1` returns. It is no longer a proxy module: `register_service/3`, `unregister_service/2`, `get_name_owner/2`, `has_interface?/4` and `DBus.Bus.ServiceMonitor` go |
 | `DBus.Proxy`, `DBus.RPC` | `:dbus_proxy`, `:dbus_rpc` | none |
@@ -375,7 +376,7 @@ object behind it. It is the order of GDBus, zbus and QtDBus
 ### 3.8 Lifetimes
 
 - **A server stops abnormally**: its export goes with it, calls to its path
-  get `UnknownObject` from the connection, the supervisor of the service
+  get `UnknownObject` from `DBus`, the supervisor of the service
   starts it again and it exports again. The other objects and the name are
   untouched.
 - **A server stops normally** (`{:stop, :normal, state}` from

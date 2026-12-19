@@ -1,7 +1,7 @@
 defmodule DBus.Server.Dispatch do
   @moduledoc false
   # What a server does with a call, without a process nor a connection:
-  # `DBus.Server` sends and closes what these functions return, and
+  # `DBus.Server.Reply` sends and closes what these functions return, and
   # `DBus.Server.Testing` runs them without a bus.
 
   alias DBus.Call

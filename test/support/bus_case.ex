@@ -18,6 +18,8 @@ defmodule DBus.BusCase do
   """
   use ExUnit.CaseTemplate
 
+  require DBus.Message
+
   @timeout 5_000
 
   using do
@@ -54,6 +56,42 @@ defmodule DBus.BusCase do
       )
 
     DBus.RPC.call(client.conn, message, @timeout)
+  end
+
+  @doc """
+  Calls a method as `call/7` does, giving one end of a connected pair of sockets with
+  the call. Returns the result, and the other end.
+
+  That one reads `{:error, :closed}` only once every copy of the first is closed, the
+  one that came with the call included.
+  """
+  def call_with_socket(client, destination, path, interface, member, opts) do
+    {given, other_end} = socket_pair()
+    {:ok, fd} = :socket.getopt(given, {:otp, :fd})
+
+    message =
+      path
+      |> DBus.Message.method_call(
+        member,
+        [interface: interface, destination: destination] ++ opts
+      )
+      |> DBus.Message.dbus_message(fds: [fd])
+
+    result = DBus.RPC.call(client.conn, message, @timeout)
+    :ok = :socket.close(given)
+    {result, other_end}
+  end
+
+  defp socket_pair do
+    {:ok, listener} = :socket.open(:inet, :stream, :tcp)
+    :ok = :socket.bind(listener, %{family: :inet, addr: :loopback, port: 0})
+    :ok = :socket.listen(listener)
+    {:ok, address} = :socket.sockname(listener)
+    {:ok, given} = :socket.open(:inet, :stream, :tcp)
+    :ok = :socket.connect(given, address)
+    {:ok, other_end} = :socket.accept(listener, @timeout)
+    :ok = :socket.close(listener)
+    {given, other_end}
   end
 
   # The address is resolved here and not by `DBus`, which has one connection per

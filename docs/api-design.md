@@ -233,9 +233,9 @@ tests.
   `export/4`, for one server answering for a path and everything below it.
   It wraps the `subtree` option of `dbus_connection:export/3`
   ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md)).
-  This replaces `DBus.Router`. The service uses the same mechanism to answer
-  `Introspect` on the paths above its objects, which erlang-dbus does not
-  answer.
+  This replaces `DBus.Router`. The subtree at `/` is not available: `DBus` holds
+  it, to answer `Introspect` on the paths above the objects of every service of
+  the connection ([introspection](introspection.md), §3.5).
 - **F3.7** `ObjectManager` as an opt-in on a path, with `InterfacesAdded` and
   `InterfacesRemoved` emitted on export and unexport.
 

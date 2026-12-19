@@ -92,10 +92,7 @@ defmodule DBus.Server do
   alias DBus.Connection
   alias DBus.Message
   alias DBus.Server.Dispatch
-
-  require Logger
-
-  @failed "org.freedesktop.DBus.Error.Failed"
+  alias DBus.Server.Reply
 
   @type state() :: term()
 
@@ -201,7 +198,7 @@ defmodule DBus.Server do
   end
 
   defp answer(call, reply) do
-    case try_reply(call.conn, call.message, reply) do
+    case Reply.try_send(call.conn, call.message, reply) do
       {:exit, reason} -> {:error, reason}
       result -> result
     end
@@ -226,17 +223,21 @@ defmodule DBus.Server do
     case Dispatch.resolve(server.module, server.conn, message) do
       {:ok, call, unclaimed} ->
         # Before the handler runs: it may not return.
-        close(unclaimed)
+        Reply.close(unclaimed)
         {:noreply, %{server | state: handle_call_message(call, server)}}
 
       {:introspect, call, unclaimed} ->
-        close(unclaimed)
-        introspect(call, server)
+        Reply.close(unclaimed)
+
+        with {:ok, children} <- Reply.children(server.conn, message) do
+          Reply.introspect(server.module, call, children)
+        end
+
         {:noreply, server}
 
       {:refused, error, unclaimed} ->
-        close(unclaimed)
-        send_reply(server.conn, message, error)
+        Reply.close(unclaimed)
+        Reply.send(server.conn, message, error)
         {:noreply, server}
     end
   end
@@ -255,75 +256,15 @@ defmodule DBus.Server do
   defp handle_call_message(call, server) do
     case Dispatch.handle(server.module, call, server.state) do
       {:reply, values, state} ->
-        send_reply(server.conn, call.message, Dispatch.reply(call, values))
+        Reply.send(server.conn, call.message, Dispatch.reply(call, values))
         state
 
       {:error, name, text, state} ->
-        send_reply(server.conn, call.message, Message.error(call.message, name, text))
+        Reply.send(server.conn, call.message, Message.error(call.message, name, text))
         state
 
       {:noreply, state} ->
         state
     end
-  end
-
-  # Only the connection knows what the other processes export. If it has ended,
-  # there is nobody to answer, as for any other reply.
-  defp introspect(call, server) do
-    case try_children(server.conn, call.path) do
-      {:ok, children} ->
-        values = Dispatch.introspect(server.module, children)
-        send_reply(server.conn, call.message, Dispatch.reply(call, values))
-
-      {:exit, reason} ->
-        log_unsent(call.message, reason)
-    end
-  end
-
-  defp try_children(conn, path) do
-    {:ok, Connection.children(conn, path)}
-  catch
-    :exit, reason -> {:exit, reason}
-  end
-
-  defp close(fds), do: Enum.each(fds, &:dbus_fd.close/1)
-
-  # The caller is owed an answer, also when the one it should get does not
-  # marshal. Nothing was sent then, so the second reply is the only one.
-  defp send_reply(conn, message, reply) do
-    case try_reply(conn, message, reply) do
-      :ok ->
-        :ok
-
-      {:error, reason} ->
-        log_unsent(message, reason)
-
-        _ =
-          try_reply(
-            conn,
-            message,
-            Message.error(message, @failed, "The reply could not be sent.")
-          )
-
-        :ok
-
-      {:exit, reason} ->
-        log_unsent(message, reason)
-    end
-  end
-
-  # The connection may end while a handler runs. The server then stops on the
-  # message of its monitor, with the reason of a shutdown, and not here.
-  defp try_reply(conn, message, reply) do
-    Connection.reply(conn, message, reply)
-  catch
-    :exit, reason -> {:exit, reason}
-  end
-
-  defp log_unsent(message, reason) do
-    Logger.error(
-      "The reply to #{Message.interface(message)}.#{Message.member(message)} " <>
-        "on #{Message.path(message)} could not be sent: #{inspect(reason)}"
-    )
   end
 end

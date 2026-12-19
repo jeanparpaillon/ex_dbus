@@ -3,9 +3,7 @@
 **Feature:** [#3](https://github.com/jeanparpaillon/ex_dbus/issues/3),
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repositories:** ex_dbus, and one task in erlang-dbus
-([plan](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/plans/introspection.md))
-**State:** agreed on 2026-12-18. Tasks 7.8, 8.8 and 8.9 of §9 are implemented:
-§3.1 to §3.4. Baseline: ex_dbus `next` at `dc0b73d`, erlang-dbus `next`
+**State:** agreed on 2026-12-18, and implemented. Baseline: ex_dbus `next` at `dc0b73d`, erlang-dbus `next`
 at `6e249a1`
 
 This is the design of F1.2, of the annotations of F1.1, of a part of F1.5, and
