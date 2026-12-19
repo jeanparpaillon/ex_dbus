@@ -239,6 +239,52 @@ end
 
 Only the process of the object can do either. Another process sends it a message.
 
+### The name
+
+A service requests its name once its objects are served, and gives it back when it stops.
+By default it does not start if another program has the name, and no program can take it
+from the service. Options of `use DBus.Service`, or of the service when it starts, change
+that:
+
+| Option | |
+|---|---|
+| `name:` | the name, for one that is only known at start |
+| `when_taken: :wait` | wait for the name, at the start and after it was lost. The default is `:stop` |
+| `allow_replacement: true` | let another program take the name |
+| `replace_existing: true` | take the name from its owner, if that one allows it |
+| `notify:` | the process that is told, a pid or a registered name |
+
+That process receives `{:dbus_name, name, event}`. The event is `:acquired`, `:queued` when
+the service starts and has to wait, or `:lost` when another program took the name.
+
+```elixir
+children = [
+  {DBus, [:session]},
+  {Hello.Service, bus: :session, when_taken: :wait, notify: Hello.Status}
+]
+```
+
+A service that stops because it lost its name is not started again. The application ends
+with it, as for a program that a newer one replaces, if its supervisor is told so:
+
+```elixir
+children = [
+  {DBus, [:session]},
+  Supervisor.child_spec({Hello.Service, bus: :session, allow_replacement: true},
+    significant: true
+  )
+]
+
+Supervisor.start_link(children, strategy: :one_for_one, auto_shutdown: :any_significant)
+```
+
+A service may have no name: `use DBus.Service`, alone. Its clients call it by the unique name
+of the connection, which the application gives them:
+
+```elixir
+DBus.Bus.unique_name(DBus.get_proxy(:session))
+```
+
 ### Testing a server
 
 `DBus.Server.Testing.call/5` runs a handler with a given state, and needs no bus.
@@ -275,15 +321,15 @@ end
 
 | What | Issue |
 |---|---|
-| Releasing the name, and knowing that it was lost | [#6](https://github.com/jeanparpaillon/ex_dbus/issues/6) |
 | Calling the service of another program through its contract | [#8](https://github.com/jeanparpaillon/ex_dbus/issues/8) |
 | Receiving the signals of another program | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
 
 The design is in [the API design](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md),
 [the design of method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md),
 [that of introspection](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/introspection.md),
-[that of properties](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/properties.md) and
-[that of signals](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/signals.md).
+[that of properties](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/properties.md),
+[that of signals](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/signals.md) and
+[that of names](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/names.md).
 
 ## Running the tests
 

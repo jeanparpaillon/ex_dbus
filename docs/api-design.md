@@ -227,10 +227,12 @@ tests.
   several contracts have.
   `Peer` is erlang-dbus's (erlang-dbus#51).
 - **F3.3** Name ownership. Objects are exported first and the name is requested
-  last. `RequestName` flags are options. An `in_queue` reply is reported as
-  such, not as success. `NameLost` and `NameAcquired` reach the application
-  through a callback, with a policy option (`:stop` or `:wait`).
-- **F3.4** The name is optional, for services reached by their unique name.
+  last. `RequestName` flags are options, and `when_taken:` is the policy (`:stop` or
+  `:wait`). An `in_queue` reply is reported as such, not as success. The process of
+  `notify:` is told, by a message, when the name comes or goes. The service releases its
+  name when it stops ([names](names.md)).
+- **F3.4** The name is optional, for services reached by their unique name, and may be
+  given at start ([names](names.md), §3.1 and §3.5).
 - **F3.5** Runtime `DBus.Service.export/4` returning a reference, and
   `unexport/2`.
 - **F3.6** Subtree servers: a `subtree: true` option on `object` and on

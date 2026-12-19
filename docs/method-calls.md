@@ -345,6 +345,10 @@ object "/org/example/Hello", Hello.Server, greeting: "Hi"
 object "/org/example/Other", Other.Server
 ```
 
+[Names](names.md) replaces what this section and the next say of the name: it is
+optional, may be given at start, may be waited for, and is released when the service
+stops. A service whose connection ends stops with `{:connection_down, reason}`.
+
 `use DBus.Service` defines `start_link/1` and `child_spec/1`. The only
 option at start is `bus:`, an address as `DBus.start_link/1` takes it. Two
 `object` lines with the same path do not compile. The argument of a server is
