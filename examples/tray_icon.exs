@@ -131,8 +131,8 @@ defmodule Tray.Item do
   defp value("Status", _paused), do: "Active"
   defp value("Menu", _paused), do: "/MenuBar"
   defp value("ItemIsMenu", _paused), do: false
-  defp value("IconName", true), do: "media-playback-pause"
-  defp value("IconName", false), do: "media-playback-start"
+  defp value("IconName", true), do: "media-playback-pause-symbolic"
+  defp value("IconName", false), do: "media-playback-start-symbolic"
   # An icon by its name, or as images, then the title and the text.
   defp value("ToolTip", true), do: {"", [], "ex_dbus", "Paused"}
   defp value("ToolTip", false), do: {"", [], "ex_dbus", "Running"}

@@ -193,15 +193,17 @@ defmodule Tray.Item do
   defp value("Status", _paused), do: "Active"
   defp value("Menu", _paused), do: "/MenuBar"
   defp value("ItemIsMenu", _paused), do: false
-  defp value("IconName", true), do: "media-playback-pause"
-  defp value("IconName", false), do: "media-playback-start"
+  defp value("IconName", true), do: "media-playback-pause-symbolic"
+  defp value("IconName", false), do: "media-playback-start-symbolic"
   # An icon by its name, or as images, then the title and the text.
   defp value("ToolTip", true), do: {"", [], "ex_dbus", "Paused"}
   defp value("ToolTip", false), do: {"", [], "ex_dbus", "Running"}
 end
 ```
 
-The names of the icons are those of the theme of the desktop. An application that has its own image
+The names of the icons are those of the theme of the desktop. The themes of GNOME have these two only
+with `-symbolic`, and that of KDE has them too. A name that the theme lacks gives no error: the icon is
+blank, or is another one. An application that has its own image
 declares the property `IconPixmap`, of type `a(iiay)`: a list of `{width, height, pixels}`, with 4 bytes
 for each pixel, in the order ARGB.
 

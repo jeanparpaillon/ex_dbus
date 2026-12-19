@@ -73,7 +73,7 @@ defmodule DBus.TrayIconTest do
              "Id" => "ex_dbus_tray_icon",
              "Status" => "Active",
              "Menu" => "/MenuBar",
-             "IconName" => "media-playback-start",
+             "IconName" => "media-playback-start-symbolic",
              "ToolTip" => {"", [], "ex_dbus", "Running"}
            } = properties
 
@@ -113,7 +113,7 @@ defmodule DBus.TrayIconTest do
            }
 
     assert property(client, item, "/StatusNotifierItem", @item, "IconName") ==
-             {:ok, "media-playback-pause"}
+             {:ok, "media-playback-pause-symbolic"}
 
     assert property(client, item, "/StatusNotifierItem", @item, "ToolTip") ==
              {:ok, {"", [], "ex_dbus", "Paused"}}
@@ -128,7 +128,7 @@ defmodule DBus.TrayIconTest do
            }
 
     assert property(client, item, "/StatusNotifierItem", @item, "IconName") ==
-             {:ok, "media-playback-start"}
+             {:ok, "media-playback-start-symbolic"}
   end
 
   test "the icon waits for a tray, and is in the next one too" do
