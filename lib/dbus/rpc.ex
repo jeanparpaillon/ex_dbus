@@ -2,8 +2,7 @@ defmodule DBus.RPC do
   @moduledoc """
   Calls a method with a message built by hand, and waits for its reply.
 
-  `DBus.RemoteObject` does it from a contract. This is for what has none, and for a method
-  that takes or returns a file descriptor.
+  `DBus.RemoteObject` does it from a contract. This is for what has none.
 
   The call is made in the process that calls, which waits for the reply: 5 seconds, unless
   a timeout is given.

@@ -123,6 +123,29 @@ defmodule DBus.BusCase do
   end
 
   @doc """
+  Reads from a file descriptor of a socket, as `write/2` writes to it.
+  """
+  def read(fd, length) do
+    {:ok, socket} = :socket.open(fd)
+    {:ok, data} = :socket.recv(socket, length, @timeout)
+    :ok = :socket.close(socket)
+    data
+  end
+
+  @doc """
+  Returns a file descriptor, and the socket at its other end.
+
+  It reads `{:error, :closed}` once the descriptor is closed, and every copy of it.
+  """
+  def open_fd do
+    {given, other_end} = socket_pair()
+    {:ok, fd} = :socket.getopt(given, {:otp, :fd})
+    {:ok, copy} = :dbus_fd.dup(fd)
+    :ok = :socket.close(given)
+    {copy, other_end}
+  end
+
+  @doc """
   Starts a command of the shell, which ends with the test at the latest.
 
   Returns its port: what the command prints comes to the calling process, as

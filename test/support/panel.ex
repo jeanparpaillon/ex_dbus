@@ -23,6 +23,12 @@ defmodule Panel.Interface do
     arg "gamma", "d", :in
     arg "painted", "ay", :out
   end
+
+  method "Attach" do
+    arg "files", "a{sh}", :in
+    arg "first", "h", :out
+    arg "others", "ah", :out
+  end
 end
 
 defmodule Panel.Server do
@@ -43,6 +49,11 @@ defmodule Panel.Server do
   end
 
   def handle_method("Paint", [pixels, _gamma], _call, state), do: {:reply, [pixels], state}
+
+  def handle_method("Attach", [files], _call, state) do
+    [first | others] = Map.values(files)
+    {:reply, [first, others], state}
+  end
 
   @impl true
   def handle_get(name, _call, state), do: {:reply, Map.fetch!(state, name), state}
@@ -66,6 +77,13 @@ defmodule Panel.Client do
     {:ok, from_binary} = Panel.Interface.paint(panel, <<1, 2>>, 1)
     {:ok, from_list} = Panel.Interface.paint(panel, [1, 2], 1.5)
     {from_binary, from_list}
+  end
+
+  # Those that are returned are copies.
+  @spec attach(RemoteObject.t(), :dbus_fd.fd()) :: [:ok]
+  def attach(panel, fd) do
+    {:ok, {first, others}} = Panel.Interface.attach(panel, %{"a" => fd, "b" => fd})
+    for copy <- [first | others], do: :ok = :dbus_fd.close(copy)
   end
 
   @spec brighten(RemoteObject.t()) :: {:ok, float()} | {:error, String.t()}

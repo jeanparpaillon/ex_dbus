@@ -66,6 +66,38 @@ defmodule DBus.Descriptors do
     {:bad_fd_index, _index} = reason -> {:error, reason}
   end
 
+  @doc """
+  Puts the descriptors in values as `put/3` does, for who closes each of them.
+
+  An index that is there twice gives a copy the second time, which is in `claimed` too:
+  closing one number twice may close another file. Without such a copy, as when too many
+  files are open, it is `{:error, {:unix_fd, reason}}`, and none is left.
+  """
+  @spec put_own([Message.dbus_type()], values :: [term()], fds :: [:dbus_fd.fd()]) ::
+          {:ok, values :: [term()], claimed :: [:dbus_fd.fd()]}
+          | {:error, {:bad_fd_index, non_neg_integer()} | {:unix_fd, reason :: atom()}}
+  def put_own(types, values, fds) do
+    with {:ok, values, _claimed} <- put(types, values, fds) do
+      {values, {claimed, error}} = walk_each(types, values, {[], nil}, &own_one/2)
+
+      if error do
+        Enum.each(claimed -- fds, &:dbus_fd.close/1)
+        {:error, {:unix_fd, error}}
+      else
+        {:ok, values, Enum.reverse(claimed)}
+      end
+    end
+  end
+
+  defp own_one(fd, {claimed, error}) do
+    with true <- fd in claimed, {:ok, copy} <- :dbus_fd.dup(fd) do
+      {copy, {[copy | claimed], error}}
+    else
+      false -> {fd, {[fd | claimed], error}}
+      {:error, reason} -> {fd, {claimed, reason}}
+    end
+  end
+
   # The values of several types, be they arguments or the fields of a structure. What is
   # left of a list that has not their number is not looked at.
   defp walk_each([type | types], [value | values], acc, fun) do

@@ -312,10 +312,6 @@ defmodule DBus.InterfaceTest do
         arg "text", "s", :in
       end
 
-      method "Open" do
-        arg "file", "h", :out
-      end
-
       method "Mine"
       method "Def", do: arg("a", "s", :in)
       method "End"
@@ -363,6 +359,8 @@ defmodule DBus.InterfaceTest do
 
              See `DBus.RemoteObject.call/4`.
              """
+
+      assert doc(Panel.Interface, :attach, 2) =~ "are to be closed, with `:dbus_fd.close/1`"
     end
 
     test "have a spec, from the types" do
@@ -379,6 +377,9 @@ defmodule DBus.InterfaceTest do
              "get_layout(DBus.RemoteObject.t(), integer(), [String.t()]) :: " <>
                "{:ok, {non_neg_integer(), {integer(), %{optional(String.t()) => term()}}}} | " <>
                error},
+            {Panel.Interface, {:attach, 2},
+             "attach(DBus.RemoteObject.t(), %{optional(String.t()) => :dbus_fd.fd()}) :: " <>
+               "{:ok, {:dbus_fd.fd(), [:dbus_fd.fd()]}} | #{error}"},
             {Panel.Interface, {:set_level, 2},
              "set_level(DBus.RemoteObject.t(), number()) :: :ok | #{error}"}
           ] do

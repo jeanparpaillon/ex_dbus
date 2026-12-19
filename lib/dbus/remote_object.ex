@@ -56,6 +56,8 @@ defmodule DBus.RemoteObject do
       the method may have run; or when there is none;
     * `{:bad_reply, signature}` when the reply, or the value of a property, has other
       types than the contract. The method ran;
+    * `{:bad_fd_index, index}` when the reply says that it has a file descriptor, and it
+      does not come with it. The method ran;
 
   and, when nothing was sent:
 
@@ -65,8 +67,33 @@ defmodule DBus.RemoteObject do
       path that is none;
     * `{:invalid_destination, name}` for a destination that is not the name of a
       connection;
-    * `{:unix_fd, name}` for a method that takes or returns a file descriptor. It is
-      called with `DBus.RPC.call_message/3`.
+    * `{:unix_fd, :ebadf}` for a file descriptor that is not open, and
+      `{:unix_fd, :unix_fd_not_negotiated}` for any on a bus that carries none, as one that
+      is reached over TCP.
+
+  ## File descriptors
+
+  The value of an `h` is the file descriptor, in the arguments and in what is returned, also
+  inside of an array, a structure or a dictionary.
+
+    * One that is given to a call **stays the caller's**, which can use and close it as soon
+      as the call returns. The service gets a copy.
+    * One that a call returns **is the caller's, which closes it** with `:dbus_fd.close/1`.
+      Nothing else does, not even the end of the process: it is a number, and the file is
+      open until the VM stops.
+
+  With `Login.Interface` for the contract of `org.freedesktop.login1.Manager`:
+
+      {:ok, lock} = Login.Interface.inhibit(login, "sleep", "Backup", "Copying", "delay")
+
+      try do
+        copy_the_files()
+      after
+        :dbus_fd.close(lock)
+      end
+
+  A call that fails leaves none open, whatever came with its reply. Those that no `h` of the
+  contract stands for are closed, one inside of a variant included.
 
   ## Variants
 
@@ -82,7 +109,7 @@ defmodule DBus.RemoteObject do
   Bytes are a binary too, and need their type, `{:array, :byte}`. Without it they are sent as a
   string, or refused when they are not a valid one.
   """
-  alias DBus.{Connection, Interface, Message, RPC}
+  alias DBus.{Connection, Descriptors, Interface, Message, RPC}
   alias DBus.Interface.{Method, Property}
   alias DBus.Interfaces.Properties
 
@@ -116,7 +143,8 @@ defmodule DBus.RemoteObject do
           | {:unknown_property, name :: String.t()}
           | {:marshal, reason :: term()}
           | {:invalid_destination, name :: term()}
-          | {:unix_fd, name :: String.t()}
+          | {:unix_fd, reason :: atom()}
+          | {:bad_fd_index, index :: non_neg_integer()}
 
   @doc """
   The object at `path`, of the service that has the name `destination`.
@@ -161,7 +189,7 @@ defmodule DBus.RemoteObject do
   @spec call(t(), interface :: module(), method :: String.t(), args :: [term()]) ::
           {:ok, values :: [term()]} | {:error, error()}
   def call(%__MODULE__{} = object, interface, method, args) when is_list(args) do
-    with {:ok, reply} <- request(object, interface, method, args), do: {:ok, values(reply)}
+    with {:ok, values, _reply} <- request(object, interface, method, args), do: {:ok, values}
   end
 
   @doc """
@@ -177,9 +205,9 @@ defmodule DBus.RemoteObject do
           {:ok, value :: term()} | {:error, error()}
   def get(%__MODULE__{} = object, interface, name) do
     with {:ok, property} <- fetch_property(interface, name),
-         {:ok, reply} <- request(object, Properties, "Get", [interface_name(interface), name]) do
+         {:ok, [value], reply} <-
+           request(object, Properties, "Get", [interface_name(interface), name]) do
       [typed] = Message.typed_args(reply)
-      [value] = Message.args(reply)
 
       with :ok <- check_type(typed, property), do: {:ok, value}
     end
@@ -199,7 +227,7 @@ defmodule DBus.RemoteObject do
   def set(%__MODULE__{} = object, interface, name, value) do
     with {:ok, %Property{dbus_type: type}} <- fetch_property(interface, name),
          variant = Message.dbus_variant(type: type, value: value),
-         {:ok, _reply} <-
+         {:ok, [], _reply} <-
            request(object, Properties, "Set", [interface_name(interface), name, variant]) do
       :ok
     end
@@ -218,9 +246,9 @@ defmodule DBus.RemoteObject do
   @spec get_all(t(), interface :: module()) ::
           {:ok, %{String.t() => term()}} | {:error, error()}
   def get_all(%__MODULE__{} = object, interface) do
-    with {:ok, reply} <- request(object, Properties, "GetAll", [interface_name(interface)]) do
+    with {:ok, [values], reply} <-
+           request(object, Properties, "GetAll", [interface_name(interface)]) do
       [typed] = Message.typed_args(reply)
-      [values] = Message.args(reply)
 
       {:ok, Map.filter(values, fn {name, _value} -> declared?(interface, name, typed[name]) end)}
     end
@@ -248,7 +276,8 @@ defmodule DBus.RemoteObject do
 
   defp interface_name(interface), do: interface.__dbus_interface__().name
 
-  # Returns the reply, whose types are those of the contract, or `:sent` when there is none.
+  # Returns the values, whose types are those of the contract, and the reply, or `:sent` when
+  # there is none.
   defp request(object, interface, method, args) do
     with {:ok, method} <- fetch_method(interface, method),
          :ok <- check_destination(object.destination) do
@@ -260,12 +289,8 @@ defmodule DBus.RemoteObject do
   end
 
   defp fetch_method(interface, name) do
-    case Interface.fetch_method(interface, name) do
-      {:ok, method} ->
-        if Method.holds_fd?(method), do: {:error, {:unix_fd, name}}, else: {:ok, method}
-
-      :error ->
-        {:error, {:unknown_method, name}}
+    with :error <- Interface.fetch_method(interface, name) do
+      {:error, {:unknown_method, name}}
     end
   end
 
@@ -280,7 +305,10 @@ defmodule DBus.RemoteObject do
   defp connection(%{bus: address}), do: DBus.get_conn(address)
 
   defp message(object, interface, method, args) do
-    Message.method_call(object.path, method.name,
+    {args, fds} = Descriptors.take(method.in_types, args)
+
+    object.path
+    |> Message.method_call(method.name,
       interface: interface_name(interface),
       destination: object.destination,
       signature: method.in_types,
@@ -288,16 +316,26 @@ defmodule DBus.RemoteObject do
       # A method that returns something is waited for, whatever its annotation says.
       no_reply_expected: method.out == [] and @no_reply in method.annotations
     )
+    |> Message.dbus_message(fds: fds)
   end
 
-  defp result(:ok, _method), do: {:ok, :sent}
+  defp result(:ok, _method), do: {:ok, [], :sent}
 
-  defp result({:ok, reply}, %Method{out_signature: expected}) do
-    close_fds(reply)
+  # The descriptors that are not given to the caller are closed: those of a reply that is
+  # refused, and those that no `h` of the contract stands for. A peer can attach some to any
+  # reply, and a variant can hold one.
+  defp result({:ok, reply}, method) do
+    fds = Message.dbus_message(reply, :fds)
 
-    case Message.signature(reply) do
-      ^expected -> {:ok, reply}
-      signature -> {:error, {:bad_reply, signature}}
+    with :ok <- check_signature(reply, method),
+         {:ok, values, claimed} <-
+           Descriptors.put_own(method.out_types, Message.args(reply), fds) do
+      close(fds -- claimed)
+      {:ok, values, reply}
+    else
+      {:error, reason} ->
+        close(fds)
+        {:error, reason}
     end
   end
 
@@ -310,21 +348,23 @@ defmodule DBus.RemoteObject do
     {:error, %DBus.Error{name: name, message: name}}
   end
 
+  defp result({:error, reason}, _method) when reason in [:ebadf, :unix_fd_not_negotiated] do
+    {:error, {:unix_fd, reason}}
+  end
+
   defp result({:error, reason}, _method), do: {:error, reason}
 
-  defp values(:sent), do: []
-  defp values(reply), do: Message.args(reply)
-
-  # The contract has no `h`, so nobody will look for them. A peer can attach some to any
-  # reply, and a variant can hold one.
-  defp close_fds(reply) do
-    case Message.dbus_message(reply, :fds) do
-      [] ->
-        :ok
-
-      fds ->
-        Logger.warning("Closing #{length(fds)} file descriptor(s) of a reply")
-        Enum.each(fds, &:dbus_fd.close/1)
+  defp check_signature(reply, %Method{out_signature: expected}) do
+    case Message.signature(reply) do
+      ^expected -> :ok
+      signature -> {:error, {:bad_reply, signature}}
     end
+  end
+
+  defp close([]), do: :ok
+
+  defp close(fds) do
+    Logger.warning("Closing #{length(fds)} file descriptor(s) of a reply")
+    Enum.each(fds, &:dbus_fd.close/1)
   end
 end

@@ -104,7 +104,8 @@ defmodule DBus.Interface do
   | a property that can be read | `Hello.Interface.greeting(object)` | `{:ok, value}` |
   | a property that can be written | `Hello.Interface.set_greeting(object, value)` | `:ok` |
 
-  `DBus.RemoteObject` lists the reasons. Each function has a `@spec`, from the types.
+  `DBus.RemoteObject` lists the reasons. Each function has a `@spec`, from the types. It also
+  says who closes a file descriptor (`h`), which is the caller for one that is returned.
 
   Its name is that of the member in snake case, where a `-` is a `_`. A member has no
   function, and the contract compiles all the same, when:
@@ -114,7 +115,6 @@ defmodule DBus.Interface do
     * the module defines one with that name and arity;
     * Elixir or this module reserve it: the special forms, such as `quote/2` for a method
       `Quote`, and the macros above, such as `signal/1` for a property `Signal`;
-    * the method takes or returns a file descriptor;
     * the name cannot be written so, as that of a property `"é"`.
 
   `DBus.RemoteObject.call/4`, `DBus.RemoteObject.get/3` and `DBus.RemoteObject.set/4` take
@@ -181,13 +181,6 @@ defmodule DBus.Interface do
             out_types: [Message.dbus_type()],
             annotations: [{name :: String.t(), value :: String.t()}]
           }
-
-    @doc false
-    # The letter means nothing else in a signature.
-    @spec holds_fd?(t()) :: boolean()
-    def holds_fd?(method) do
-      String.contains?(method.in_signature <> method.out_signature, "h")
-    end
   end
 
   defmodule Property do

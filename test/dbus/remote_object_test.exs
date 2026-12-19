@@ -50,6 +50,10 @@ defmodule DBus.RemoteObjectTest do
     method "Give" do
       arg "to", "a(sh)", :out
     end
+
+    method "GiveLate" do
+      arg "to", "h", :out
+    end
   end
 
   # What a client may believe of the same interface.
@@ -63,6 +67,10 @@ defmodule DBus.RemoteObjectTest do
     method "Split" do
       arg "pair", "(su)", :in
       arg "both", "(su)", :out
+    end
+
+    method "Give" do
+      arg "to", "h", :out
     end
 
     method "Missing"
@@ -93,7 +101,20 @@ defmodule DBus.RemoteObjectTest do
       raise DBus.Error, name: "org.example.exdbus.Error.Raised", message: "raised"
     end
 
-    # `Hold` and `Quiet`.
+    defp handle("Take", [fd], _call, state) do
+      :ok = DBus.BusCase.write(fd, "from the server")
+      {:reply, [], state}
+    end
+
+    # The other end is the test's.
+    defp handle("Give", [], _call, state) do
+      {fd, other_end} = DBus.BusCase.open_fd()
+      :ok = :socket.setopt(other_end, {:otp, :controlling_process}, state.test)
+      send(state.test, {:gave, other_end})
+      {:reply, [[{"a", fd}]], state}
+    end
+
+    # `Hold`, `Quiet` and `GiveLate`.
     defp handle(_method, [], call, state) do
       send(state.test, {:held, call})
       {:noreply, state}
@@ -419,8 +440,13 @@ defmodule DBus.RemoteObjectTest do
     assert RemoteObject.call(probe, contract, "Missing", []) ==
              {:error, {:unknown_method, "Missing"}}
 
-    assert RemoteObject.call(probe, contract, "Take", [0]) == {:error, {:unix_fd, "Take"}}
-    assert RemoteObject.call(probe, contract, "Give", []) == {:error, {:unix_fd, "Give"}}
+    # No limit is so high that it could be open.
+    assert RemoteObject.call(probe, contract, "Take", [0x7FFFFFFE]) ==
+             {:error, {:unix_fd, :ebadf}}
+
+    for fd <- [-1, nil, 0x80000000] do
+      assert {:error, {:marshal, _reason}} = RemoteObject.call(probe, contract, "Take", [fd])
+    end
 
     assert RemoteObject.call(probe, contract, "Count", []) == {:ok, [1]}
   end
@@ -433,19 +459,93 @@ defmodule DBus.RemoteObjectTest do
              {:error, {:bad_reply, "su"}}
   end
 
-  test "the descriptors that come with a reply are closed", %{probe: probe} do
-    {given, other_end} = socket_pair()
-    {:ok, fd} = :socket.getopt(given, {:otp, :fd})
+  # The other end of a descriptor reads `:closed` once each copy of it is closed, wherever it
+  # is: `open_fd/0`.
+  describe "a file descriptor" do
+    test "that is given to a function is written to by the server, and stays open", context do
+      {fd, other_end} = open_fd()
+      assert Probe.Interface.take(context.probe, fd) == :ok
+      assert :socket.recv(other_end, 15, @timeout) == {:ok, "from the server"}
 
-    with_fd = fn call ->
-      call |> Message.method_return("u", [1]) |> Message.dbus_message(fds: [fd])
+      assert :ok = write(fd, "afterwards")
+      assert :socket.recv(other_end, 10, @timeout) == {:ok, "afterwards"}
+      assert :ok = :dbus_fd.close(fd)
+      assert :socket.recv(other_end, 0, @timeout) == {:error, :closed}
     end
 
-    assert {{:ok, [1]}, log} = answered(probe, with_fd)
-    assert log =~ "Closing 1 file descriptor(s) of a reply"
+    test "that a function returns is read from, and closed by who called", %{probe: probe} do
+      assert {:ok, [{"a", fd}]} = Probe.Interface.give(probe)
+      assert_receive {:gave, other_end}, @timeout
 
-    :ok = :socket.close(given)
-    assert :socket.recv(other_end, 0, @timeout) == {:error, :closed}
+      :ok = :socket.send(other_end, "from the other end")
+      assert read(fd, 18) == "from the other end"
+      assert :ok = :dbus_fd.close(fd)
+      assert :socket.recv(other_end, 0, @timeout) == {:error, :closed}
+    end
+
+    test "goes both ways, at any depth", %{client: client, probe: probe} do
+      start_server("/panel", Panel.Server, [])
+      {fd, other_end} = open_fd()
+      assert Panel.Client.attach(%{probe | bus: client.conn, path: "/panel"}, fd) == [:ok, :ok]
+      assert :ok = :dbus_fd.close(fd)
+      assert :socket.recv(other_end, 0, @timeout) == {:error, :closed}
+    end
+
+    test "is closed when the reply has other types than the contract", %{probe: probe} do
+      assert RemoteObject.call(probe, Probe.Other, "Give", []) == {:error, {:bad_reply, "a(sh)"}}
+      assert_receive {:gave, other_end}, @timeout
+      assert :socket.recv(other_end, 0, @timeout) == {:error, :closed}
+    end
+
+    test "is closed when the reply comes after the timeout", %{probe: probe} do
+      assert RemoteObject.call(%{probe | timeout: 0}, Probe.Interface, "GiveLate", []) ==
+               {:error, :timeout}
+
+      assert_receive {:held, call}, @timeout
+      {fd, other_end} = open_fd()
+      :ok = DBus.Server.reply(call, [fd])
+      assert :ok = :dbus_fd.close(fd)
+      assert :socket.recv(other_end, 0, @timeout) == {:error, :closed}
+      assert Process.info(self(), :messages) == {:messages, []}
+    end
+
+    test "is closed when the contract has no place for it", %{probe: probe} do
+      assert {{:ok, [1]}, log, other_end} = answered_with_fd(probe, "Count", "u", [1])
+      assert log =~ "Closing 1 file descriptor(s) of a reply"
+      assert :socket.recv(other_end, 0, @timeout) == {:error, :closed}
+    end
+
+    test "is closed when the reply has another index than its own", %{probe: probe} do
+      assert {{:error, {:bad_fd_index, 1}}, _log, other_end} =
+               answered_with_fd(probe, "GiveLate", "h", [1])
+
+      assert :socket.recv(other_end, 0, @timeout) == {:error, :closed}
+    end
+
+    test "that a reply has twice is two, each to be closed", %{probe: probe} do
+      values = [[{"a", 0}, {"b", 0}]]
+
+      assert {{:ok, [[{"a", first}, {"b", second}]]}, _log, other_end} =
+               answered_with_fd(probe, "Give", "a(sh)", values)
+
+      assert first != second
+      for fd <- [first, second], do: assert(:ok = :dbus_fd.close(fd))
+      assert :socket.recv(other_end, 0, @timeout) == {:error, :closed}
+    end
+
+    # A bus that is reached over TCP, as its connection answers.
+    test "is refused when the bus carries none", %{probe: probe} do
+      conn =
+        spawn_link(fn ->
+          receive do
+            {:"$gen_call", from, {:send, :method_call, _message}} ->
+              GenServer.reply(from, {:error, :unix_fd_not_negotiated})
+          end
+        end)
+
+      assert Probe.Interface.take(%{probe | bus: conn}, 0) ==
+               {:error, {:unix_fd, :unix_fd_not_negotiated}}
+    end
   end
 
   # The second call goes after the late reply on the same way, so that one has arrived.
@@ -515,18 +615,31 @@ defmodule DBus.RemoteObjectTest do
 
   # Calls an object that this process serves by hand, with the reply that `reply` makes of
   # the call. Returns the result, and what was logged.
-  defp answered(probe, reply) do
+  defp answered(probe, method \\ "Count", reply) do
     conn = DBus.get_conn(:session)
     :ok = Connection.export(conn, "/by_hand")
 
     with_log(fn ->
       object = %{probe | path: "/by_hand"}
-      calling = Task.async(fn -> RemoteObject.call(object, Probe.Interface, "Count", []) end)
+      calling = Task.async(fn -> RemoteObject.call(object, Probe.Interface, method, []) end)
 
       assert_receive {:dbus, ^conn, :method_call, _serial, call}, @timeout
       :ok = Connection.reply(conn, call, reply.(call))
       Task.await(calling)
     end)
+  end
+
+  # As `answered/3`, where a descriptor goes with the reply. Returns its other end too.
+  defp answered_with_fd(probe, method, signature, values) do
+    {fd, other_end} = open_fd()
+
+    {result, log} =
+      answered(probe, method, fn call ->
+        call |> Message.method_return(signature, values) |> Message.dbus_message(fds: [fd])
+      end)
+
+    assert :ok = :dbus_fd.close(fd)
+    {result, log, other_end}
   end
 
   defp start_server(path, module, args, conn \\ DBus.get_conn(:session), id \\ nil) do

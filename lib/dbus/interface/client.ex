@@ -50,11 +50,7 @@ defmodule DBus.Interface.Client do
   end
 
   defp wanted(%Method{} = method) do
-    if Method.holds_fd?(method) do
-      []
-    else
-      [{{Interface.function_name(method.name), length(method.in) + 1}, :call, method}]
-    end
+    [{{Interface.function_name(method.name), length(method.in) + 1}, :call, method}]
   end
 
   defp wanted(%Property{} = property) do
@@ -141,7 +137,7 @@ defmodule DBus.Interface.Client do
   defp method_doc(method, interface) do
     """
     Calls the method `#{method.name}` of `#{interface}`.
-    #{args_doc("It takes", method.in)}#{args_doc("It returns", method.out)}
+    #{args_doc("It takes", method.in)}#{args_doc("It returns", method.out)}#{fds_doc(method)}
     See `DBus.RemoteObject.call/4`.
     """
   end
@@ -150,6 +146,15 @@ defmodule DBus.Interface.Client do
 
   defp args_doc(verb, args) do
     "\n#{verb} " <> Enum.map_join(args, ", ", &"`#{&1.name}` (`#{&1.type}`)") <> ".\n"
+  end
+
+  # The letter means nothing else in a signature.
+  defp fds_doc(method) do
+    if String.contains?(method.out_signature, "h") do
+      "\nThe file descriptors (`h`) that it returns are to be closed, with `:dbus_fd.close/1`.\n"
+    else
+      ""
+    end
   end
 
   # The names of the arguments are for who reads the documentation. They can be any string,
@@ -195,6 +200,7 @@ defmodule DBus.Interface.Client do
     quote do: non_neg_integer()
   end
 
+  defp type(:unix_fd, _direction), do: quote(do: :dbus_fd.fd())
   defp type(:variant, _direction), do: quote(do: term())
   defp type({:array, :byte}, :in), do: quote(do: binary() | [byte()])
   defp type({:array, type}, direction), do: [type(type, direction)]

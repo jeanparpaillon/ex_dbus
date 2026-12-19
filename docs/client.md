@@ -31,7 +31,7 @@ Out of scope:
 | Receiving signals, and hearing that a property changed | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
 | A contract made from the introspection data of a remote object | *Later* in the story |
 | A cache of the properties | not planned: without `PropertiesChanged` it would be wrong |
-| Methods that take or return a file descriptor | [#41](https://github.com/jeanparpaillon/ex_dbus/issues/41) (§8, 2) |
+| Methods that take or return a file descriptor | [#41](https://github.com/jeanparpaillon/ex_dbus/issues/41), built since ([file descriptors](file-descriptors.md)) |
 
 ## 2. What is there
 
@@ -110,7 +110,6 @@ declared has it.
 A member also has no function when:
 
 - the module of the contract already defines one with that name and arity;
-- it takes or returns a file descriptor;
 - it is a special form of Elixir (`Quote`, `Case`), or a macro of `DBus.Interface` (`Signal`).
 
 The contract compiles all the same, as it does today: one that is only served needs none of this.
@@ -142,8 +141,9 @@ As for the server, the generic form comes first and the generated one is a line 
 - A method annotated `org.freedesktop.DBus.Method.NoReply`, with no `:out` argument, is sent with
   `NO_REPLY_EXPECTED`, and `:ok` says that it was sent. The specification says of it "don't expect
   a reply", so waiting could only time out. systemd has one, `Reexecute`.
-- A method with a type that has an `h` is not called: `{:error, {:unix_fd, member}}` (§8, 2).
-- The descriptors that come with a reply all the same are closed, as `dbus_rpc:call/3` does.
+- The value of an `h` is the descriptor, and who called closes those that are returned
+  ([file descriptors](file-descriptors.md), §3.3). The others that come with a reply are closed, as
+  `dbus_rpc:call/3` does.
 
 `get/3`, `set/4` and `get_all/2` go through the contract `DBus.Interfaces.Properties`, which has
 functions of its own like any other.
@@ -158,7 +158,7 @@ functions of its own like any other.
 | `{:marshal, reason}` | an argument does not fit its type, and nothing was sent |
 | `{:invalid_destination, name}` | `destination` is the name of no connection, and nothing was sent |
 | `{:unknown_method, name}`, `{:unknown_property, name}` | the contract has no such member, and nothing was sent |
-| `{:unix_fd, member}` | the method takes or returns a file descriptor, and nothing was sent |
+| `{:unix_fd, reason}`, `{:bad_fd_index, index}` | [file descriptors](file-descriptors.md), §3.3 |
 | `{:bad_reply, signature}` | the service does not follow the contract (§3.3) |
 
 `DBus.Error` is the exception that a handler raises. A server that calls another service passes
@@ -271,11 +271,10 @@ The questions this plan left open, as answered on 2026-12-19.
    client" says, an object with three interfaces needs no more modules, and the survey found no
    clash with the macros. Not taken: a module beside it, `use DBus.Client, interface:
    Hello.Interface`, which keeps the contract as pure data, for one more module for each interface.
-2. **Methods with a file descriptor are not part of this feature.** They have no function, and
-   `call/4` answers `{:error, {:unix_fd, member}}`; they are called with
-   `DBus.RPC.call_message/3`. There are 72 of the 1208 methods, `Inhibit` of logind among them, so
-   it is worth doing. But who closes what must be designed, and the server does not return
-   descriptors either.
+2. **Methods with a file descriptor were not part of this feature.** There are 72 of the 1208
+   methods, `Inhibit` of logind among them, but who closes what was to be designed, and the server
+   did not return descriptors either. They came with
+   [#41](https://github.com/jeanparpaillon/ex_dbus/issues/41) ([file descriptors](file-descriptors.md)).
 
 ## 9. Tasks
 

@@ -112,9 +112,50 @@ defmodule DBus.DescriptorsTest do
       assert put("u", [0], [11]) == {:ok, [0], []}
     end
 
+    test "does not see a descriptor that a variant holds as one that is missing" do
+      assert put("vh", [7, 0], [11]) == {:ok, [7, 11], [11]}
+    end
+
     test "says which index has no descriptor" do
       assert put("h", [0], []) == {:error, {:bad_fd_index, 0}}
       assert put("ah", [[0, 5]], [11]) == {:error, {:bad_fd_index, 5}}
+    end
+  end
+
+  describe "put_own/3" do
+    test "gives a copy of a descriptor that is there twice" do
+      types = [{:array, :unix_fd}]
+      {fd, other_end} = DBus.BusCase.open_fd()
+
+      assert {:ok, [[^fd, copy, third]], [^fd, copy, third]} =
+               Descriptors.put_own(types, [[0, 0, 0]], [fd])
+
+      assert Enum.uniq([fd, copy, third]) == [fd, copy, third]
+      for one <- [fd, copy, third], do: assert(:ok = :dbus_fd.close(one))
+      assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
+    end
+
+    test "gives those that are there once as they are" do
+      assert Descriptors.put_own([:unix_fd, :unix_fd], [1, 0], [11, 12]) ==
+               {:ok, [12, 11], [12, 11]}
+    end
+
+    test "is an error when there is no copy, or no descriptor" do
+      never_open = 0x7FFFFFFE
+      types = [:unix_fd, :unix_fd]
+      assert Descriptors.put_own(types, [0, 0], [never_open]) == {:error, {:unix_fd, :ebadf}}
+      assert Descriptors.put_own(types, [0, 1], [11]) == {:error, {:bad_fd_index, 1}}
+    end
+
+    test "leaves no copy open when the next one fails" do
+      {fd, other_end} = DBus.BusCase.open_fd()
+
+      assert Descriptors.put_own([{:array, :unix_fd}], [[0, 0, 1, 1]], [fd, 0x7FFFFFFE]) ==
+               {:error, {:unix_fd, :ebadf}}
+
+      # The caller closes those that came with the message.
+      assert :ok = :dbus_fd.close(fd)
+      assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
     end
   end
 end
