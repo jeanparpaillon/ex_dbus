@@ -21,8 +21,12 @@ defmodule DBus.Interface do
         end
       end
 
-  It is data, and no behaviour. It names no object path and no handler, so the
-  process that serves the interface and the one that calls it can share it.
+  It names no object path and no handler, so the process that serves the interface and
+  the one that calls it can share it. `DBus.Server` implements it, and its client calls
+  [the functions](#module-functions) that it has for that:
+
+      hello = DBus.RemoteObject.new(:session, "org.example.Hello", "/org/example/Hello")
+      {:ok, "Hi Ada"} = Hello.Interface.say_hello(hello, "Ada")
 
   ## Declarations
 
@@ -88,6 +92,38 @@ defmodule DBus.Interface do
   takes new ones. The clients are told of a change after a `Set`, and when the server
   calls `DBus.Server.properties_changed/2`.
 
+  ## Functions
+
+  A contract has a function for each of its methods and properties, for the program that
+  calls the object. The first argument is a `DBus.RemoteObject`, which says where it is.
+
+  | Declared | Function | Returns, or `{:error, reason}` |
+  |---|---|---|
+  | a method with no `:out` argument | `Hello.Interface.ping(object)` | `:ok` |
+  | with one | `Hello.Interface.say_hello(object, name)` | `{:ok, message}` |
+  | with several | one argument for each `:in` | `{:ok, {first, second}}` |
+  | a property that can be read | `Hello.Interface.greeting(object)` | `{:ok, value}` |
+  | a property that can be written | `Hello.Interface.set_greeting(object, value)` | `:ok` |
+
+  `DBus.RemoteObject` lists the reasons. Each function has a `@spec`, from the types.
+
+  Its name is that of the member in snake case, where a `-` is a `_`. A member has no
+  function, and the contract compiles all the same, when:
+
+    * another one has it already, with the same number of arguments. A method goes before a
+      property, then the first declared has it;
+    * the module defines one with that name and arity;
+    * Elixir or this module reserve it: the special forms, such as `quote/2` for a method
+      `Quote`, and the macros above, such as `signal/1` for a property `Signal`;
+    * the method takes or returns a file descriptor;
+    * the name cannot be written so, as that of a property `"é"`.
+
+  `DBus.RemoteObject.call/4`, `DBus.RemoteObject.get/3` and `DBus.RemoteObject.set/4` take
+  the name of the member, and reach the others.
+
+  A method can have the name of a function of `Kernel`, as `Send` does. Code of the
+  contract's own module that calls that one then writes `Kernel.send/2` in full.
+
   ## XML
 
   `to_xml/1` writes a contract in the format of D-Bus introspection, which is
@@ -100,6 +136,7 @@ defmodule DBus.Interface do
 
       [import_deps: [:ex_dbus]]
   """
+  alias DBus.Interface.Client
   alias DBus.Message
 
   defmodule Arg do
@@ -145,6 +182,13 @@ defmodule DBus.Interface do
             out_types: [Message.dbus_type()],
             annotations: [{name :: String.t(), value :: String.t()}]
           }
+
+    @doc false
+    # The letter means nothing else in a signature.
+    @spec holds_fd?(t()) :: boolean()
+    def holds_fd?(method) do
+      String.contains?(method.in_signature <> method.out_signature, "h")
+    end
   end
 
   defmodule Property do
@@ -338,10 +382,22 @@ defmodule DBus.Interface do
         annotations: Enum.reverse(interface.annotations)
     }
 
+    functions = Client.functions(interface, &Module.defines?(env.module, &1))
+
     quote do
       @doc false
       def __dbus_interface__, do: unquote(Macro.escape(interface))
+
+      unquote_splicing(Enum.map(functions, &Client.define(&1, interface.name)))
     end
+  end
+
+  @doc false
+  # The name of the function for a member of a contract. What generates callbacks from a
+  # contract names them by it too.
+  @spec function_name(member :: String.t()) :: atom()
+  def function_name(member) do
+    member |> String.replace("-", "_") |> Macro.underscore() |> String.to_atom()
   end
 
   @doc """

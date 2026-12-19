@@ -4,6 +4,7 @@ defmodule DBus.RemoteObjectTest do
   import ExUnit.CaptureLog
 
   alias DBus.Connection
+  alias DBus.Interfaces
   alias DBus.Message
   alias DBus.RemoteObject
 
@@ -175,6 +176,42 @@ defmodule DBus.RemoteObjectTest do
   test "the connection that serves an object can call it", %{hello: hello} do
     assert RemoteObject.call(%{hello | bus: :session}, Hello.Interface, "SayHello", ["Ada"]) ==
              {:ok, ["Hi Ada"]}
+  end
+
+  describe "the functions of a contract" do
+    test "call the service that implements it", %{hello: hello} do
+      assert Hello.Interface.say_hello(hello, "Ada") == {:ok, "Hi Ada"}
+      assert Hello.Interface.greeting(hello) == {:ok, "Hi"}
+      assert Hello.Interface.set_greeting(hello, "Hey") == :ok
+      assert Hello.Interface.greeting(hello) == {:ok, "Hey"}
+    end
+
+    test "return a value for each shape of reply", %{client: client, hello: hello} do
+      start_server("/panel", Panel.Server, [])
+      panel = RemoteObject.new(client.conn, hello.destination, "/panel")
+
+      assert Panel.Client.layout(panel) == {3, -1, ["label"]}
+      assert Panel.Client.paint(panel) == {[1, 2], [1, 2]}
+      assert Panel.Client.brighten(panel) == {:ok, 1.0}
+      assert Panel.Client.reset(panel) == :ok
+      assert Panel.Interface.level(panel) == {:ok, 0.5}
+    end
+
+    test "return the errors of the remote object", %{probe: probe} do
+      assert {:error, %DBus.Error{name: "org.example.exdbus.Error.Raised"}} =
+               Probe.Interface.fail(probe, "raise")
+
+      assert Probe.Other.count(probe) == {:error, {:bad_reply, "u"}}
+      assert {:error, {:marshal, _reason}} = Probe.Interface.fail(probe, 1)
+    end
+
+    test "are there for the standard interfaces", %{hello: hello} do
+      assert Interfaces.Peer.ping(hello) == :ok
+      assert {:ok, "<!DOCTYPE" <> _} = Interfaces.Introspectable.introspect(hello)
+
+      assert Interfaces.Properties.get_all(hello, "org.example.Hello") ==
+               {:ok, %{"Greeting" => "Hi"}}
+    end
   end
 
   describe "an error" do

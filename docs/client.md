@@ -115,6 +115,9 @@ A member also has no function when:
 The contract compiles all the same, as it does today: one that is only served needs none of this.
 §3.3 reaches every member, whatever its name.
 
+A name of `Kernel` is no reason: `Send` is a common method. A contract with code of its own that
+calls `send/2` then writes `Kernel.send/2`, and Elixir says so.
+
 The rule is one function of `DBus.Interface`, for stage 4 of the API design to name its callbacks
 by it.
 

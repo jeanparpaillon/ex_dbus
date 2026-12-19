@@ -266,6 +266,188 @@ defmodule DBus.InterfaceTest do
     assert {:ok, %Property{name: "Moved"}} = Interface.fetch_property(Mover, "Moved")
   end
 
+  describe "the functions for a client" do
+    # `state` and `State` are NetworkManager's, `SetStatus` and `status` those of the
+    # session manager of GNOME, and `Devices` with `GetDevices` NetworkManager's again.
+    defmodule Desktop do
+      use DBus.Interface, name: "org.example.exdbus.Desktop"
+
+      property "State", "u", :read
+      property "status", "u", :readwrite
+      property "Devices", "ao", :read
+      property "status-text", "s", :readwrite
+      property "Secret", "s", :write
+
+      method "state" do
+        arg "state", "u", :out
+      end
+
+      method "SetStatus" do
+        arg "status", "u", :in
+      end
+
+      method "GetDevices" do
+        arg "devices", "ao", :out
+      end
+
+      # The same function as `state`, and then the same name with another arity.
+      method "State"
+
+      method "Status" do
+        arg "a", "s", :in
+        arg "b", "s", :in
+      end
+    end
+
+    # What Elixir or the library reserve, and names that are fine after all.
+    defmodule Reserved do
+      use DBus.Interface, name: "org.example.exdbus.Reserved"
+
+      property "Signal", "s", :read
+      property "é", "s", :read
+      property "module-info", "s", :read
+      signal "Nothing"
+
+      method "Quote" do
+        arg "text", "s", :in
+      end
+
+      method "Open" do
+        arg "file", "h", :out
+      end
+
+      method "Mine"
+      method "Def", do: arg("a", "s", :in)
+      method "End"
+      method "Send", do: arg("a", "s", :in)
+
+      def mine(object), do: {:mine, object}
+      def forward(object), do: Kernel.send(self(), {:forwarded, object})
+    end
+
+    test "are named after the members, and a method goes before a property" do
+      assert functions(Desktop) == [
+               devices: 1,
+               get_devices: 1,
+               set_secret: 2,
+               set_status: 2,
+               set_status_text: 2,
+               state: 1,
+               status: 1,
+               status: 3,
+               status_text: 1
+             ]
+
+      # Nothing is sent: the reason names what was called.
+      nowhere = DBus.RemoteObject.new(:session, "nowhere", "/")
+      assert Desktop.state(nowhere) == {:error, {:invalid_destination, "nowhere"}}
+      assert doc(Hello.Interface, :say_hello, 2) =~ "the method `SayHello`"
+    end
+
+    test "leave out what Elixir, the library or the module have" do
+      assert functions(Reserved) == [def: 2, end: 1, forward: 1, mine: 1, send: 2]
+      assert Reserved.mine(1) == {:mine, 1}
+    end
+
+    test "have a documentation, with the names and the types of the arguments" do
+      assert signature(Hello.Interface, :say_hello, 2) == "say_hello(object, name)"
+      assert signature(Hello.Interface, :set_greeting, 2) == "set_greeting(object, value)"
+      assert signature(Panel.Interface, :get_layout, 3) =~ "(object, parent_id, property_names)"
+
+      assert doc(Panel.Interface, :get_layout, 3) == """
+             Calls the method `GetLayout` of `org.example.exdbus.Panel`.
+
+             It takes `parentId` (`i`), `propertyNames` (`as`).
+
+             It returns `revision` (`u`), `layout` (`(ia{sv})`).
+
+             See `DBus.RemoteObject.call/4`.
+             """
+    end
+
+    test "have a spec, from the types" do
+      error = "{:error, DBus.RemoteObject.error()}"
+
+      for {module, function, expected} <- [
+            {Hello.Interface, {:say_hello, 2},
+             "say_hello(DBus.RemoteObject.t(), String.t()) :: {:ok, String.t()} | #{error}"},
+            {Panel.Interface, {:reset, 1}, "reset(DBus.RemoteObject.t()) :: :ok | #{error}"},
+            {Panel.Interface, {:paint, 3},
+             "paint(DBus.RemoteObject.t(), binary() | [byte()], number()) :: " <>
+               "{:ok, [byte()]} | #{error}"},
+            {Panel.Interface, {:get_layout, 3},
+             "get_layout(DBus.RemoteObject.t(), integer(), [String.t()]) :: " <>
+               "{:ok, {non_neg_integer(), {integer(), %{optional(String.t()) => term()}}}} | " <>
+               error},
+            {Panel.Interface, {:set_level, 2},
+             "set_level(DBus.RemoteObject.t(), number()) :: :ok | #{error}"}
+          ] do
+        assert spec(module, function) == expected
+      end
+    end
+
+    test "take any name for an argument" do
+      source = """
+      defmodule DBus.InterfaceTest.Arguments do
+        use DBus.Interface, name: "org.example.exdbus.Arguments"
+
+        method "Frob" do
+          arg "", "s", :in
+          arg "a & b", "s", :in
+          arg "arg1", "s", :in
+        end
+
+        for {method, name} <- [{"A", "end"}, {"B", "object"}, {"C", "_x"}, {"D", "same"}] do
+          method method do
+            arg name, "s", :in
+            arg "same", "s", :in
+          end
+        end
+      end
+      """
+
+      # ExUnit compiles without the documentation.
+      docs = Code.get_compiler_option(:docs)
+      Code.put_compiler_option(:docs, true)
+      on_exit(fn -> Code.put_compiler_option(:docs, docs) end)
+
+      assert [{module, beam}] = Code.compile_string(source)
+      assert functions(module) == [a: 3, b: 3, c: 3, d: 3, frob: 4]
+      assert signature(beam, :frob, 4) == "frob(object, arg1, arg2, arg3)"
+      assert signature(beam, :d, 3) == "d(object, arg1, arg2)"
+    end
+
+    defp functions(module) do
+      Enum.sort(module.__info__(:functions)) -- [__dbus_interface__: 0]
+    end
+
+    defp doc(module, name, arity),
+      do: module |> fetch_doc(name, arity) |> elem(3) |> Map.get("en")
+
+    defp signature(module, name, arity) do
+      module |> fetch_doc(name, arity) |> elem(2) |> Enum.join()
+    end
+
+    defp fetch_doc(beam, name, arity) when is_binary(beam) do
+      {:ok, {_module, [{~c"Docs", docs}]}} = :beam_lib.chunks(beam, [~c"Docs"])
+      docs |> :erlang.binary_to_term() |> elem(6) |> List.keyfind!({:function, name, arity}, 0)
+    end
+
+    defp fetch_doc(module, name, arity) do
+      module |> Code.fetch_docs() |> elem(6) |> List.keyfind!({:function, name, arity}, 0)
+    end
+
+    defp spec(module, {name, _arity} = function) do
+      {:ok, specs} = Code.Typespec.fetch_specs(module)
+      {^function, [spec]} = List.keyfind!(specs, function, 0)
+
+      name
+      |> Code.Typespec.spec_to_quoted(spec)
+      |> Macro.to_string()
+      |> String.replace(~r/\s+/, " ")
+    end
+  end
+
   describe "refused when it compiles:" do
     test "a method or a signal whose name cannot be sent" do
       for member <- ["method", "signal"],

@@ -4,12 +4,15 @@ defmodule DBus.RemoteObject do
 
       hello = DBus.RemoteObject.new(:session, "org.example.Hello", "/org/example/Hello")
 
-      {:ok, ["Hi Ada"]} = DBus.RemoteObject.call(hello, Hello.Interface, "SayHello", ["Ada"])
+      {:ok, "Hi Ada"} = Hello.Interface.say_hello(hello, "Ada")
 
-      {:ok, "Hi"} = DBus.RemoteObject.get(hello, Hello.Interface, "Greeting")
-      :ok = DBus.RemoteObject.set(hello, Hello.Interface, "Greeting", "Hey")
+      {:ok, "Hi"} = Hello.Interface.greeting(hello)
+      :ok = Hello.Interface.set_greeting(hello, "Hey")
 
-  `Hello.Interface` is a `DBus.Interface`, and can be the module that the server uses.
+  `Hello.Interface` is a `DBus.Interface`, and can be the module that the server uses. It
+  has these functions from its declarations. `call/4`, `get/3` and `set/4` are what they
+  stand on, and take the name of a member.
+
   The types of the arguments and of the properties are those that it declares, and what
   the service answers is checked against it.
 
@@ -30,7 +33,7 @@ defmodule DBus.RemoteObject do
 
   Another object of the same service, or another timeout, is an update of it:
 
-      DBus.RemoteObject.call(%{hello | timeout: 30_000}, Hello.Interface, "SayHello", ["Ada"])
+      Hello.Interface.say_hello(%{hello | timeout: 30_000}, "Ada")
 
   ## The process that calls
 
@@ -244,13 +247,13 @@ defmodule DBus.RemoteObject do
 
   defp fetch_method(interface, name) do
     case Interface.fetch_method(interface, name) do
-      {:ok, method} -> if holds_fd?(method), do: {:error, {:unix_fd, name}}, else: {:ok, method}
-      :error -> {:error, {:unknown_method, name}}
+      {:ok, method} ->
+        if Method.holds_fd?(method), do: {:error, {:unix_fd, name}}, else: {:ok, method}
+
+      :error ->
+        {:error, {:unknown_method, name}}
     end
   end
-
-  # The letter means nothing else in a signature.
-  defp holds_fd?(method), do: String.contains?(method.in_signature <> method.out_signature, "h")
 
   # The bus closes the connection that names another one wrongly. The contract checked the
   # two other names of a call, that of the interface and that of the method.
