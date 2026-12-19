@@ -3,7 +3,7 @@
 **Feature:** [#41](https://github.com/jeanparpaillon/ex_dbus/issues/41),
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repository:** ex_dbus. One bug of erlang-dbus is to be fixed beside it (§6)
-**State:** agreed on 2026-12-19, in tasks 11.6 to 11.8. §7 has the decisions.
+**State:** agreed on 2026-12-19, and built in tasks 11.6 to 11.8. §7 has the decisions.
 Baseline: ex_dbus `next` at `33d7a1e`, which pins erlang-dbus at `189377f`
 
 ## 1. Goal
@@ -22,15 +22,15 @@ descriptors in the same way.
 Out of scope: descriptors in signals and in properties, which a contract refuses; and one inside of a
 variant, whose type the contract does not know.
 
-## 2. What is there
+## 2. What was there
 
-- On the wire, an `h` is an index in the list of descriptors that goes with the message. Today a
-  handler gets that index, reads the descriptor with `DBus.Message.fd/2`, and closes it.
-- A handler cannot return a descriptor, and a client cannot call such a method through the contract.
+- On the wire, an `h` is an index in the list of descriptors that goes with the message. A
+  handler got that index, read the descriptor with `DBus.Message.fd/2`, and closed it.
+- A handler could not return a descriptor, nor a client call such a method through the contract.
 
 Tried on 2026-12-19, on a private bus:
 
-| Case | What happens today |
+| Case | What happened |
 |---|---|
 | A descriptor that is closed is sent | `{:error, :ebadf}`, nothing is sent, and the connection goes on |
 | 17 descriptors are sent | `{:error, {:marshal, {:too_many_fds, 17}}}`, the same |
@@ -104,6 +104,9 @@ The contract has a function for these methods. `h` is `:dbus_fd.fd()` in its spe
 | `{:unix_fd, :unix_fd_not_negotiated}` | the bus does not carry descriptors, as over TCP, and nothing was sent |
 | `{:bad_fd_index, index}` | the reply has an index without a descriptor. The method ran |
 
+`{:unix_fd, reason}` also says why a duplicate could not be made (§3.1), as `:emfile` when too many files
+are open. The method ran then.
+
 **A call that fails leaves none open:** for the last one, as for `{:bad_reply, signature}`, the
 descriptors of the reply are closed. Those of an error, and of a reply that comes after the timeout, are
 closed by erlang-dbus already.
@@ -142,7 +145,7 @@ closed, so a test sees a leak without waiting:
 Those in bold are the *Done when* of #41. Without a bus: the walk, at any depth, with the same index
 twice, an index too high, and values that do not fit.
 
-Once by hand, as the README will show it: `Inhibit` of logind, where `systemd-inhibit --list` shows the
+Once by hand, with the code of the README: `Inhibit` of logind, where `systemd-inhibit --list` shows the
 lock come and go.
 
 Every task passes the checks of [client.md](client.md), §5.
@@ -155,7 +158,8 @@ descriptors of that reply stay open. It is in
 and the same without ex_dbus. The fix is to close them when the caller is no longer alive. One that ends
 just after the delivery still leaves them open, and nothing can be done about it.
 
-It is a bug to file in erlang-dbus, for 1.0.0. #41 does not wait for it, but a test of this case does.
+It is [erlang-dbus#117](https://github.com/jeanparpaillon/erlang-dbus/issues/117). #41 does not wait for it, but
+a test of this case does.
 
 ## 7. Decided on review
 

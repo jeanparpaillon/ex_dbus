@@ -58,7 +58,8 @@ link: the file is read from another project.
 | The name | Requested last, by the service. Never with `DBus.Bus` as well. `when_taken:` and `notify:` for what happens next |
 | Variants | `DBus.Message.dbus_variant/1` states the type. A bare string goes as a string, so bytes need their type, and an integer too |
 | Tests | `DBus.Server.Testing`, without a bus |
-| Calling a service | Through its contract, with `DBus.RemoteObject`, in the process that waits. An object that calls itself waits for itself. By hand only for a file descriptor ([#41](https://github.com/jeanparpaillon/ex_dbus/issues/41)) |
+| Calling a service | Through its contract, with `DBus.RemoteObject`, in the process that waits. An object that calls itself waits for itself. |
+| File descriptors | A handler closes none, and copies one that it keeps. Who calls closes what it receives ([file descriptors](file-descriptors.md)) |
 | Not there | Receiving signals through a contract ([#9](https://github.com/jeanparpaillon/ex_dbus/issues/9)), `ObjectManager`, objects added at run time. Say so rather than invent it |
 
 The rule on calling a service has the code of the README that makes a call, reads and writes a

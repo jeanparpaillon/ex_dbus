@@ -259,7 +259,8 @@ collisions between interfaces are resolved) is still to be specified.
 
 - **F5.1** A typed proxy generated from the same `DBus.Interface`: the contract has a
   function for each method and property, which takes a `DBus.RemoteObject`, a struct that
-  says where the object is ([client](client.md)).
+  says where the object is ([client](client.md)). A file descriptor is a value as another,
+  on both sides ([file descriptors](file-descriptors.md)).
 - **F5.2** Signal subscription through the proxy, including the match rule.
 - **F5.3** The properties of a remote object, read and written through
   `DBus.Interfaces.Properties`, which is a contract as the others (F1.5).

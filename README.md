@@ -201,6 +201,7 @@ are answered for it, and the object goes on serving.
 | names a method the interface does not have | `UnknownMethod` | the server |
 | names no interface, and several of the object have the method | `UnknownMethod` | the server |
 | has arguments of other types than the contract | `InvalidArgs` | the server |
+| has a file descriptor that does not come with it | `InvalidArgs` | the server |
 | reads or writes a property the interface does not have | `UnknownProperty` | the server |
 | reads or writes a property without its interface, and several of the object have it | `UnknownProperty` | the server |
 | reads a property that is `:write` | `AccessDenied` | the server |
@@ -248,6 +249,25 @@ end
 
 Nothing keeps track of these calls: if nobody answers, the caller waits for its
 own timeout.
+
+### File descriptors
+
+An argument of type `h` is a file descriptor, which a handler is given and returns as any
+other value. **It closes none**: the library closes those that it was given and those that it
+returned, once the call is answered, also when the handler raises.
+
+So a handler that goes on using one makes a copy, with `:dbus_fd.dup/1`, and closes the copy
+when it is done. The descriptor of a socket is always to be copied, since the socket uses it:
+
+```elixir
+def handle_method("Open", [], _call, state) do
+  {:ok, fd} = :socket.getopt(state.socket, {:otp, :fd})
+  {:ok, copy} = :dbus_fd.dup(fd)
+  {:reply, [copy], state}
+end
+```
+
+`DBus.Server.reply/2` closes nothing: who calls it closes what it gave.
 
 ### Signals
 
@@ -431,6 +451,39 @@ hints = %{"category" => "transfer.complete", "urgency" => urgency}
   Notifications.Interface.notify(desktop, "my_app", 0, "", "Done", "42 files", [], hints, -1)
 ```
 
+### A call that returns a file descriptor
+
+**The program that calls closes what it receives**, with `:dbus_fd.close/1`. Nothing does it
+otherwise, not even the end of the process. A file descriptor that is given to a call stays with
+who gave it.
+
+This one asks `systemd-logind`, on the system bus (`{DBus, [:system]}`), to wait a little before
+the machine goes to sleep. The lock is held for as long as the descriptor is open:
+
+```elixir
+defmodule Login.Interface do
+  use DBus.Interface, name: "org.freedesktop.login1.Manager"
+
+  method "Inhibit" do
+    arg "what", "s", :in
+    arg "who", "s", :in
+    arg "why", "s", :in
+    arg "mode", "s", :in
+    arg "lock", "h", :out
+  end
+end
+```
+
+```elixir
+login = DBus.RemoteObject.new(:system, "org.freedesktop.login1", "/org/freedesktop/login1")
+
+{:ok, lock} = Login.Interface.inhibit(login, "sleep", "my_app", "Saving the files", "delay")
+```
+
+```elixir
+:ok = :dbus_fd.close(lock)
+```
+
 ### The bus
 
 The bus is an object too, and `DBus.Interfaces.Bus` is its contract:
@@ -445,13 +498,13 @@ bus = DBus.RemoteObject.bus(:session)
 | What | Issue |
 |---|---|
 | Receiving the signals of another program | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
-| Calling a method that takes or returns a file descriptor, through its contract | [#41](https://github.com/jeanparpaillon/ex_dbus/issues/41) |
 
 The design of the whole is in [the API design](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md),
 [the design of method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md),
 [that of introspection](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/introspection.md),
 [that of properties](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/properties.md),
 [that of signals](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/signals.md),
+[that of file descriptors](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/file-descriptors.md),
 [that of names](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/names.md) and
 [that of the client](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/client.md).
 

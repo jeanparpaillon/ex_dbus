@@ -20,7 +20,6 @@ version that they come with. The documentation is in the `lib/` beside this file
 ## Contract
 
 - An argument has one complete type: `"s"`, `"as"`, `"a{sv}"`, `"(su)"`. Two strings are two `arg`, not `"ss"`.
-- The arguments of a method have a direction, `:in` or `:out`. Those of a signal have none.
 - `emits_changed:` of a property is `true`, `:invalidates`, `:const` or `false`.
 
 ## Server
@@ -32,12 +31,13 @@ version that they come with. The documentation is in the `lib/` beside this file
 - Names of members are strings, as the contract writes them: `"SayHello"`. Strings are binaries, dictionaries
   are maps, and structures are tuples.
 - **Do not write what is answered for you.** A handler only sees a call that fits the contract. Unknown methods,
-  wrong types, `Introspectable`, `Properties` and `Peer` never reach it: no clause for them, and no contract of
-  those names.
+  wrong types, `Introspectable`, `Properties` and `Peer` never reach it: no clause, and no contract, for them.
 - Refuse a call with `{:error, "org.example.Hello.Error.NoName", "text", state}`, or
   `raise DBus.Error.InvalidArgs, message: "text"`. Any other exception is a `Failed` for the caller.
 - A handler that takes its time holds its object. Return `{:noreply, state}`, and answer from a task with
   `DBus.Server.reply/2` or `DBus.Server.reply_error/3`. Nobody does it for you: an unanswered call times out.
+- The value of an `h` is a file descriptor. **A handler closes none**, given or returned: the library does it
+  after the answer. To keep one, or to return that of a socket, make a copy with `:dbus_fd.dup/1`.
 
 ## Signals and changes of properties
 
@@ -69,9 +69,9 @@ version that they come with. The documentation is in the `lib/` beside this file
 ## Calling a service
 
 - Through a contract too: that of the server, or one that you write from `busctl introspect`, with only the
-  members that you call. It has a function for each method and property, named in snake case. Build a message by
-  hand only for a method that takes or returns a file descriptor, and send it with `DBus.RPC.call_message/3`.
+  members that you call. It has a function for each method and property, named in snake case.
 - A method returns `:ok` without an `:out` argument, `{:ok, value}` with one, `{:ok, {a, b}}` with several.
+  **Close a file descriptor that you receive**, with `:dbus_fd.close/1`. One that you give stays yours.
 - The process that calls waits for the reply, 5 seconds or the `timeout:` of the remote object. A handler that
   calls holds its object, and **an object that calls itself** waits for itself: call from a task.
 

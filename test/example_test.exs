@@ -11,8 +11,13 @@ defmodule DBus.ExampleTest.Readme do
 
   # The code of the section on calling an object: before its subsections, or in the one
   # that has this title. The second module of tests runs it.
-  def calling(title \\ nil) do
-    [_before, section] = "README.md" |> File.read!() |> String.split("\n## Calling an object\n")
+  def calling(title \\ nil), do: section("Calling an object", title)
+
+  # That of a subsection on serving an object.
+  def serving(title), do: section("Serving an object", title)
+
+  defp section(name, title) do
+    [_before, section] = "README.md" |> File.read!() |> String.split("\n## #{name}\n")
     [section | _next] = String.split(section, "\n## ", parts: 2)
     parts = String.split(section, "\n### ")
 
@@ -136,6 +141,47 @@ defmodule DBus.ExampleTest.Bus do
     [bus] = Readme.calling("The bus")
     {_result, bindings} = Code.eval_string(bus)
     assert DBus.Bus.unique_name(client.bus) in bindings[:names]
+  end
+
+  # Both sides are the README's: its handler gives the descriptor that its client closes.
+  # `open_fd/0` says how the other end tells that nothing holds it any more.
+  test "the README closes the descriptors that it receives, and leaves none open", context do
+    [contract, inhibit, close] = Readme.calling("A call that returns a file descriptor")
+    Code.eval_string(contract)
+    [handler] = Readme.serving("File descriptors")
+    {served, other_end} = DBus.BusCase.socket_pair()
+
+    # `Inhibit` is the method `Open` of the README, with arguments.
+    inhibitor = String.replace(handler, ~s("Open", []), ~s("Inhibit", [_, _, _, "delay"]))
+    assert inhibitor != handler
+
+    {{:module, module, _beam, _result}, _bindings} =
+      Code.eval_string("""
+      defmodule DBus.ExampleTest.Inhibitor do
+        use DBus.Server, interfaces: [Login.Interface]
+        @impl true
+        #{inhibitor}
+      end
+      """)
+
+    opts = [conn: context.client.conn, path: "/org/freedesktop/login1"]
+    start = {DBus.Server, :start_link, [module, %{socket: served}, opts]}
+    start_supervised!(%{id: :inhibitor, start: start})
+
+    here = ~s(:session, "#{DBus.Bus.unique_name(context.client.bus)}")
+    to_here = String.replace(inhibit, ~s(:system, "org.freedesktop.login1"), here)
+    assert to_here != inhibit
+    {_result, bindings} = Code.eval_string(to_here)
+
+    # The server has closed its copy, and its socket is as it was.
+    assert :ok = write(bindings[:lock], "held")
+    assert :socket.recv(other_end, 4, 5_000) == {:ok, "held"}
+    assert :ok = :socket.send(served, "still there")
+    assert :socket.recv(other_end, 11, 5_000) == {:ok, "still there"}
+
+    Code.eval_string(close, bindings)
+    :ok = :socket.close(served)
+    assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
   end
 
   # It is compiled after the contract that it implements.
