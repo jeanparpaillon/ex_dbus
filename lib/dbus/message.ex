@@ -36,6 +36,9 @@ defmodule DBus.Message do
       require DBus.Message
       DBus.Message.dbus_variant(type: :uint32, value: 3)
 
+  Without one, a binary is sent as a string, an integer with a type chosen from its value, and
+  a map is refused.
+
   It is `:dbus_message` and the builders of erlang-dbus, for Elixir.
   """
   require Record

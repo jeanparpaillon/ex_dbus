@@ -70,12 +70,17 @@ defmodule DBus.RemoteObject do
 
   ## Variants
 
-  The contract gives the type of an argument, and not of what a variant holds. That one is
-  stated with a `dbus_variant` (`DBus.Message`). **A bare string in a variant is sent as an
-  array of bytes**, which the service most often refuses:
+  The contract gives the type of an argument, and not of what a variant holds. A bare string
+  there is sent as a string. The type of anything else is stated with a `dbus_variant`
+  (`DBus.Message`): a bare `30` would be sent as a `uint16`, which a service that expects a
+  `uint32` most often refuses.
 
       require DBus.Message
-      options = %{"reason" => DBus.Message.dbus_variant(type: :string, value: "Downloading")}
+      timeout = DBus.Message.dbus_variant(type: :uint32, value: 30)
+      options = %{"reason" => "Downloading", "timeout" => timeout}
+
+  Bytes are a binary too, and need their type, `{:array, :byte}`. Without it they are sent as a
+  string, or refused when they are not a valid one.
   """
   alias DBus.{Connection, Interface, Message, RPC}
   alias DBus.Interface.{Method, Property}

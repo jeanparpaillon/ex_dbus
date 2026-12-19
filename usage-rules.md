@@ -56,8 +56,8 @@ version that they come with. The documentation is in the `lib/` beside this file
 ## Variants
 
 - State the type of what a variant holds, after `require DBus.Message`:
-  `DBus.Message.dbus_variant(type: :string, value: "a")`. **A bare string is sent as an array of bytes**, and a
-  bare map is refused.
+  `DBus.Message.dbus_variant(type: :uint32, value: 1)`. Without it, a binary is sent as a string, an integer with
+  the type its size suggests, and a map is refused. Bytes need `type: {:array, :byte}`.
 - The value of a property is not one: give it bare, unless its own type is `"v"` or has one, as `"a{sv}"`.
 
 ## Tests

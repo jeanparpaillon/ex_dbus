@@ -56,7 +56,7 @@ link: the file is read from another project.
 | Slow work | `{:noreply, state}`, then `DBus.Server.reply/2` from a task. A slow handler holds its object |
 | Signals | `DBus.Server.emit/3` and `properties_changed/2`, from the process of the server only. Match on `:ok`: what does not fit is not sent |
 | The name | Requested last, by the service. Never with `DBus.Bus` as well. `when_taken:` and `notify:` for what happens next |
-| Variants | `DBus.Message.dbus_variant/1` states the type. A bare string in a variant goes as an array of bytes |
+| Variants | `DBus.Message.dbus_variant/1` states the type. A bare string goes as a string, so bytes need their type, and an integer too |
 | Tests | `DBus.Server.Testing`, without a bus |
 | Calling a service | Through its contract, with `DBus.RemoteObject`, in the process that waits. An object that calls itself waits for itself. By hand only for a file descriptor ([#41](https://github.com/jeanparpaillon/ex_dbus/issues/41)) |
 | Not there | Receiving signals through a contract ([#9](https://github.com/jeanparpaillon/ex_dbus/issues/9)), `ObjectManager`, objects added at run time. Say so rather than invent it |

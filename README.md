@@ -415,15 +415,17 @@ defmodule Notifications.Interface do
 end
 ```
 
-The contract does not say what a variant (`v`) holds, so the caller does. **A bare string
-there is sent as an array of bytes**, which a service most often refuses or ignores:
+The contract does not say what a variant (`v`) holds. A bare string there is sent as a string.
+**The type of anything else is for the caller to state**: the urgency of a notification is a
+byte, and a bare `1` would be sent as a `uint16`.
 
 ```elixir
 require DBus.Message
 
 path = "/org/freedesktop/Notifications"
 desktop = DBus.RemoteObject.new(:session, "org.freedesktop.Notifications", path)
-hints = %{"category" => DBus.Message.dbus_variant(type: :string, value: "transfer.complete")}
+urgency = DBus.Message.dbus_variant(type: :byte, value: 1)
+hints = %{"category" => "transfer.complete", "urgency" => urgency}
 
 {:ok, _id} =
   Notifications.Interface.notify(desktop, "my_app", 0, "", "Done", "42 files", [], hints, -1)

@@ -129,7 +129,8 @@ defmodule DBus.ExampleTest.Bus do
     assert_receive {:notified, [_app, 0, "", "Done", "42 files", [], hints, -1]}, 5_000
 
     assert hints == %{
-             "category" => Message.dbus_variant(type: :string, value: "transfer.complete")
+             "category" => Message.dbus_variant(type: :string, value: "transfer.complete"),
+             "urgency" => Message.dbus_variant(type: :byte, value: 1)
            }
 
     [bus] = Readme.calling("The bus")

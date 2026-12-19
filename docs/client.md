@@ -51,9 +51,10 @@ Tried on 2026-12-19, with a draft of §3 on a private bus. The existing tests pa
 - **A wrong name closes the connection.** The bus disconnects whoever sends a call with an invalid
   destination, interface or member: all the objects and names of the application go with it. The
   contract checks the names of signals for this reason, and not those of methods (§3.5).
-- **A bare string in a variant is sent as an array of bytes**, `ay` and not `s`. erlang-dbus
-  chooses so. It is not new, but a client meets it at once: 253 methods of the survey below take
-  a variant, most of them in options, `a{sv}`.
+- **What a variant holds has a type that no contract gives.** A client meets it at once: 253
+  methods of the survey below take a variant, most of them in options, `a{sv}`. A bare string was
+  sent as `ay`, and is sent as `s` since
+  [erlang-dbus#116](https://github.com/jeanparpaillon/erlang-dbus/issues/116) (11.9).
 
 The rule for the names of the functions (§3.2) was tried on what runs on one Ubuntu desktop:
 240 interfaces, with 1208 methods and 2295 properties.
