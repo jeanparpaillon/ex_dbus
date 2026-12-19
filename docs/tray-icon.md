@@ -101,6 +101,9 @@ no `PropertiesChanged` is sent for them, and the contract says so.
 The menu declares the version 2, and has `Event` and `AboutToShow` without their `…Group` forms
 (§2). The guide says why, since a 3 there breaks the clicks of one host and not of the other.
 
+`Event` is answered before the click is acted on: "Quit" stops the VM, and the connection could go
+before the reply.
+
 ### 3.4 The registration
 
 `Tray.Registration` is a `DBus.Proxy`. It calls `RegisterStatusNotifierItem` with
@@ -153,9 +156,11 @@ as the hosts do.
   hosts read.
 - `GetLayout` and `GetGroupProperties` give the menu, the first with the arguments of GNOME.
 - A click by `Event` changes the icon and the check box, with their signals, and `Version` is 2.
-- `busctl introspect` shows the two objects.
 - The item registers again when the watcher restarts, and when it starts after the item.
 - "Quit" ends the program with the status 0.
+
+The program of a test has ended before the next test starts. One that is still stopping sees the
+watcher of the next test, and registers with it.
 
 The guide is compared with the example, as the README is with `examples/hello.exs`.
 

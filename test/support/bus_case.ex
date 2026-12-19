@@ -108,6 +108,37 @@ defmodule DBus.BusCase do
   end
 
   @doc """
+  Starts a command of the shell, which ends with the test at the latest.
+
+  Returns its port: what the command prints comes to the calling process, as
+  `{port, {:data, data}}`, and then `{port, {:exit_status, status}}`.
+  """
+  # `exec`, for the process of the port to be the program, and not a shell that would
+  # leave it behind.
+  def start_program(command) do
+    port =
+      Port.open({:spawn_executable, System.find_executable("sh")}, [
+        :binary,
+        :exit_status,
+        :stderr_to_stdout,
+        args: ["-c", "exec " <> command],
+        env: [{~c"MIX_ENV", to_charlist(Mix.env())}]
+      ])
+
+    {:os_pid, pid} = Port.info(port, :os_pid)
+
+    # `-9`, since the port is closed by now: a VM whose logger finds its output closed may
+    # lose its handler of SIGTERM, and go on. Then until it has ended: it would be on the bus
+    # of the next test.
+    ExUnit.Callbacks.on_exit(fn ->
+      stop = "kill -9 #{pid}; while kill -0 #{pid}; do sleep 0.05; done"
+      System.cmd("sh", ["-c", stop], stderr_to_stdout: true)
+    end)
+
+    port
+  end
+
+  @doc """
   Starts another program on the bus, as `client` is one.
   """
   # The address is resolved here and not by `DBus`, which has one connection per

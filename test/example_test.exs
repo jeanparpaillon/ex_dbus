@@ -51,7 +51,7 @@ defmodule DBus.ExampleTest.Bus do
     rule = [type: :signal, member: "NameOwnerChanged", arg: {0, "org.example.Hello"}]
     :ok = DBus.Bus.add_match(client.bus, rule)
 
-    run |> start() |> await_name(client.conn, "")
+    run |> start_program() |> await_name(client.conn, "")
 
     # Again once the service has started: the script must not end behind it.
     for _call <- 1..3 do
@@ -69,7 +69,7 @@ defmodule DBus.ExampleTest.Bus do
     assert sh(call) =~ ~s(string "Hey Ada")
 
     # Nothing says that the monitor listens, but a signal that it prints.
-    port = start(monitor)
+    port = start_program(monitor)
     printed = monitored(port, "member=Greeted", fn -> sh(call) end)
     assert printed =~ ~r/member=Greeted\n +string "Ada"/
 
@@ -104,23 +104,6 @@ defmodule DBus.ExampleTest.Bus do
     {output, status} = System.cmd("sh", ["-c", command], stderr_to_stdout: true)
     assert status == 0, output
     output
-  end
-
-  # `exec`, for the process of the port to be the VM, and not a shell that would
-  # leave it behind.
-  defp start(command) do
-    port =
-      Port.open({:spawn_executable, System.find_executable("sh")}, [
-        :binary,
-        :exit_status,
-        :stderr_to_stdout,
-        args: ["-c", "exec " <> command],
-        env: [{~c"MIX_ENV", to_charlist(Mix.env())}]
-      ])
-
-    {:os_pid, pid} = Port.info(port, :os_pid)
-    on_exit(fn -> System.cmd("sh", ["-c", "kill #{pid}"], stderr_to_stdout: true) end)
-    port
   end
 
   defp await_name(port, conn, output) do
