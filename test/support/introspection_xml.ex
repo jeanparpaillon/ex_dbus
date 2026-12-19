@@ -53,6 +53,14 @@ defmodule DBus.IntrospectionXml do
         {"method", [{"name", method.name}], args ++ annotations(method)}
       end
 
+    signals =
+      for signal <- interface.signals do
+        args =
+          for arg <- signal.args, do: {"arg", [{"name", arg.name}, {"type", arg.type}], []}
+
+        {"signal", [{"name", signal.name}], args ++ annotations(signal)}
+      end
+
     properties =
       for property <- interface.properties do
         {"property",
@@ -63,7 +71,8 @@ defmodule DBus.IntrospectionXml do
          ], emits_changed(property) ++ annotations(property)}
       end
 
-    {"interface", [{"name", interface.name}], annotations(interface) ++ methods ++ properties}
+    {"interface", [{"name", interface.name}],
+     annotations(interface) ++ methods ++ signals ++ properties}
   end
 
   defp emits_changed(%{emits_changed: true}), do: []

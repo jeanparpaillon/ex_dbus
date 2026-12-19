@@ -6,6 +6,7 @@ defmodule DBus.InterfaceTest do
   alias DBus.Interface.Arg
   alias DBus.Interface.Method
   alias DBus.Interface.Property
+  alias DBus.Interface.Signal
 
   defmodule Shapes do
     use DBus.Interface, name: "org.example.exdbus.Shapes"
@@ -225,7 +226,99 @@ defmodule DBus.InterfaceTest do
     assert Interface.fetch_property(Shapes, "Both") == :error
   end
 
+  defmodule Mover do
+    use DBus.Interface, name: "org.example.exdbus.Mover"
+
+    signal "Stopped"
+
+    signal "Moved" do
+      arg "to", "(ii)"
+      annotation "org.freedesktop.DBus.Deprecated", "true"
+      arg "options", "a{sv}"
+    end
+
+    method "Moved"
+    property "Moved", "b", :read
+  end
+
+  test "a signal has its arguments, with no direction, and its signature" do
+    assert Enum.map(Mover.__dbus_interface__().signals, & &1.name) == ["Stopped", "Moved"]
+
+    assert Interface.fetch_signal(Mover, "Stopped") ==
+             {:ok, %Signal{name: "Stopped", args: [], signature: "", types: []}}
+
+    assert Interface.fetch_signal(Mover, "Moved") ==
+             {:ok,
+              %Signal{
+                name: "Moved",
+                args: [%Arg{name: "to", type: "(ii)"}, %Arg{name: "options", type: "a{sv}"}],
+                signature: "(ii)a{sv}",
+                types: [{:struct, [:int32, :int32]}, {:dict, :string, :variant}],
+                annotations: [{"org.freedesktop.DBus.Deprecated", "true"}]
+              }}
+
+    assert Interface.fetch_signal(Mover, "moved") == :error
+    assert Interface.fetch_signal(Shapes, "Both") == :error
+  end
+
+  test "a method, a signal and a property can have one name" do
+    assert {:ok, %Method{name: "Moved"}} = Interface.fetch_method(Mover, "Moved")
+    assert {:ok, %Property{name: "Moved"}} = Interface.fetch_property(Mover, "Moved")
+  end
+
   describe "refused when it compiles:" do
+    test "a signal whose name cannot be sent" do
+      for name <- ["", "Two words", "a-b", "a.b", "1st", "Né", String.duplicate("a", 256)] do
+        assert %{line: 3, description: description} = refused("signal #{inspect(name)}")
+        assert description =~ "is no valid name"
+      end
+
+      assert %{line: 3, description: "the name of a signal" <> _} = refused("signal :frob")
+    end
+
+    test "a signal in an interface whose name cannot be sent" do
+      for name <- ["Hello", "org.example.", "org.1st", "org.a-b"] do
+        use = "use DBus.Interface, name: #{inspect(name)}"
+        assert %{line: 4, description: description} = refused(~s(method "A"\nsignal "B"), use)
+        assert description =~ "cannot be sent from #{inspect(name)}"
+      end
+    end
+
+    test "a signal declared twice, at its second declaration" do
+      assert %{line: 4, description: description} =
+               refused(~s(signal "Frob"\nsignal "Frob", do: arg("a", "s"\)))
+
+      assert description =~ ~s(signal "Frob" is already declared)
+    end
+
+    test "an argument of a signal with a direction, or of a method without" do
+      for direction <- [":in", ":out"] do
+        assert %{line: 4, description: description} =
+                 refused(~s(signal "Frob" do\n  arg "a", "s", #{direction}\nend))
+
+        assert description == ~s(argument "a" of signal "Frob" has no direction: it only goes out)
+      end
+
+      assert %{line: 4, description: description} =
+               refused(~s(method "Frob" do\n  arg "a", "s"\nend))
+
+      assert description == ~s(argument "a" of method "Frob" needs a direction, :in or :out)
+    end
+
+    test "an argument of a signal that is not one complete type, or holds a descriptor" do
+      for {type, reason} <- [{"ss", "2 complete types"}, {"a{sh}", "file descriptor"}] do
+        assert %{line: 4, description: description} =
+                 refused(~s(signal "Frob" do\n  arg "a", "#{type}"\nend))
+
+        assert description =~ reason
+      end
+    end
+
+    test "a declaration inside a signal" do
+      assert %{line: 4, description: ~s(signal "In" is declared inside signal "Out")} =
+               refused(~s(signal "Out" do\n  signal "In"\nend))
+    end
+
     test "a type that is not exactly one complete type" do
       for {type, reason} <- [
             {"ss", "2 complete types"},
@@ -407,7 +500,8 @@ defmodule DBus.InterfaceTest do
 
     test "a declaration inside a property, or a property inside a method" do
       for {inside, what} <- [
-            {~s(arg "a", "s", :in), ~s(argument "a" is declared outside of a method)},
+            {~s(arg "a", "s", :in),
+             ~s(argument "a" is declared outside of a method and of a signal)},
             {~s(method "In"), ~s(method "In" is declared inside property "Out")},
             {~s(property "In", "s", :read), ~s(property "In" is declared inside property "Out")}
           ] do

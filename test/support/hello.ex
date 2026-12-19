@@ -12,6 +12,10 @@ defmodule Hello.Interface do
     arg "name", "s", :in
     arg "message", "s", :out
   end
+
+  signal "Greeted" do
+    arg "name", "s"
+  end
 end
 
 defmodule Hello.Server do

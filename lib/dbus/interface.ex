@@ -1,6 +1,7 @@
 defmodule DBus.Interface do
   @moduledoc """
-  The contract of a D-Bus interface: its name, its methods and its properties.
+  The contract of a D-Bus interface: its name, its methods, its signals and its
+  properties.
 
       defmodule Hello.Interface do
         use DBus.Interface, name: "org.example.Hello"
@@ -14,6 +15,10 @@ defmodule DBus.Interface do
           arg "name", "s", :in
           arg "message", "s", :out
         end
+
+        signal "Greeted" do
+          arg "name", "s"
+        end
       end
 
   It is data, and no behaviour. It names no object path and no handler, so the
@@ -24,10 +29,13 @@ defmodule DBus.Interface do
     * `method/1` and `method/2` declare a method, without or with arguments;
     * `arg/3`, inside a method, declares an argument. The arguments of each
       direction are in the order they are written;
+    * `signal/1` and `signal/2` declare a signal, without or with arguments;
+    * `arg/2`, inside a signal, declares an argument. It has no direction, since a
+      signal only goes out;
     * `property/3`, `property/4` and `property/5` declare a property: its type, who
       can read and write it, and what a client is told when it changes;
-    * `annotation/2` says something of the method or the property it is written in,
-      or of the interface outside of any, to whoever reads the contract.
+    * `annotation/2` says something of the method, the signal or the property it is
+      written in, or of the interface outside of any, to whoever reads the contract.
 
   A type is one complete type, as D-Bus writes it: `"s"`, `"a{sv}"`, `"(ss)"`. Two
   strings are two arguments, and not one of type `"ss"`.
@@ -35,8 +43,19 @@ defmodule DBus.Interface do
   A contract is checked when it compiles. A type that is not one complete type, a
   direction that is neither `:in` nor `:out`, or a method declared twice is a
   `CompileError` at the line of the declaration. D-Bus has no overloading here:
-  one member, one signature. A property and a method can have one name, since
-  D-Bus never takes one for the other.
+  one member, one signature. A method, a signal and a property can have one name,
+  since D-Bus never takes one for the other.
+
+  ## Signals
+
+  The name of a signal is made of ASCII letters, digits and `_`, and does not begin
+  with a digit. That of its interface has several such elements, separated by dots.
+  Another name does not compile. It is not checked for a method or a property: there,
+  a wrong name is never called, while the bus closes the connection of who sends it in
+  a signal.
+
+  A type with an `h` does not compile either: a server has no way to give a file
+  descriptor.
 
   ## Properties
 
@@ -79,7 +98,7 @@ defmodule DBus.Interface do
 
   defmodule Arg do
     @moduledoc """
-    An argument of a method: its name, and its type as D-Bus writes it.
+    An argument of a method or of a signal: its name, and its type as D-Bus writes it.
     """
     @enforce_keys [:name, :type]
     defstruct [:name, :type]
@@ -156,23 +175,46 @@ defmodule DBus.Interface do
           }
   end
 
+  defmodule Signal do
+    @moduledoc """
+    A signal of an interface.
+
+    Its signature is there written (`signature`, `"su"`) and parsed (`types`,
+    `[:string, :uint32]`). `annotations` are pairs of a name and a value.
+    """
+    alias DBus.Interface.Arg
+    alias DBus.Message
+
+    @enforce_keys [:name]
+    defstruct [:name, args: [], signature: "", types: [], annotations: []]
+
+    @type t() :: %__MODULE__{
+            name: String.t(),
+            args: [Arg.t()],
+            signature: String.t(),
+            types: [Message.dbus_type()],
+            annotations: [{name :: String.t(), value :: String.t()}]
+          }
+  end
+
   @enforce_keys [:name]
-  defstruct [:name, methods: [], properties: [], annotations: []]
+  defstruct [:name, methods: [], signals: [], properties: [], annotations: []]
 
   @typedoc """
-  A contract, with its methods, its properties and its annotations, each in the
-  order they are declared.
+  A contract, with its methods, its signals, its properties and its annotations,
+  each in the order they are declared.
   """
   @type t() :: %__MODULE__{
           name: String.t(),
           methods: [Method.t()],
+          signals: [Signal.t()],
           properties: [Property.t()],
           annotations: [{name :: String.t(), value :: String.t()}]
         }
 
   # What is declared so far, in the module being compiled: the interface, and the
-  # method or the property whose block is being evaluated or `nil`. Both hold their
-  # lists in reverse order.
+  # method, the signal or the property whose block is being evaluated or `nil`. Both
+  # hold their lists in reverse order.
   @interface :__dbus_interface__
   @open_member :__dbus_open_member__
 
@@ -192,6 +234,23 @@ defmodule DBus.Interface do
     case Enum.find(module.__dbus_interface__().methods, &(&1.name == member)) do
       nil -> :error
       method -> {:ok, method}
+    end
+  end
+
+  @doc """
+  Returns the signal of a contract with a given name.
+
+      iex> {:ok, signal} = DBus.Interface.fetch_signal(Hello.Interface, "Greeted")
+      iex> signal.signature
+      "s"
+      iex> DBus.Interface.fetch_signal(Hello.Interface, "SayHello")
+      :error
+  """
+  @spec fetch_signal(module(), name :: String.t()) :: {:ok, Signal.t()} | :error
+  def fetch_signal(module, name) do
+    case Enum.find(module.__dbus_interface__().signals, &(&1.name == name)) do
+      nil -> :error
+      signal -> {:ok, signal}
     end
   end
 
@@ -225,6 +284,9 @@ defmodule DBus.Interface do
             <arg name="name" type="s" direction="in"/>
             <arg name="message" type="s" direction="out"/>
           </method>
+          <signal name="Greeted">
+            <arg name="name" type="s"/>
+          </signal>
           <property name="Greeting" type="s" access="readwrite"/>
         </interface>
       </node>
@@ -242,6 +304,9 @@ defmodule DBus.Interface do
         only: [
           method: 1,
           method: 2,
+          signal: 1,
+          signal: 2,
+          arg: 2,
           arg: 3,
           property: 3,
           property: 4,
@@ -262,6 +327,7 @@ defmodule DBus.Interface do
     interface = %{
       interface
       | methods: Enum.reverse(interface.methods),
+        signals: Enum.reverse(interface.signals),
         properties: Enum.reverse(interface.properties),
         annotations: Enum.reverse(interface.annotations)
     }
@@ -293,15 +359,33 @@ defmodule DBus.Interface do
   method returns.
   """
   defmacro arg(name, type, direction) do
-    quote do
-      DBus.Interface.__arg__(
-        __MODULE__,
-        unquote(name),
-        unquote(type),
-        unquote(direction),
-        unquote(location(__CALLER__))
-      )
-    end
+    declare_arg(name, type, {:direction, direction}, __CALLER__)
+  end
+
+  @doc """
+  Declares an argument of the signal it is written in.
+  """
+  defmacro arg(name, type) do
+    declare_arg(name, type, :no_direction, __CALLER__)
+  end
+
+  @doc """
+  Declares a signal with no argument.
+  """
+  defmacro signal(name) do
+    declare_signal(name, nil, __CALLER__)
+  end
+
+  @doc """
+  Declares a signal, whose arguments are declared in the block with `arg/2`.
+
+      signal "Moved" do
+        arg "x", "i"
+        arg "y", "i"
+      end
+  """
+  defmacro signal(name, do: block) do
+    declare_signal(name, block, __CALLER__)
   end
 
   @doc """
@@ -338,8 +422,8 @@ defmodule DBus.Interface do
   end
 
   @doc """
-  Annotates the method or the property it is written in or, outside of any, the
-  interface.
+  Annotates the method, the signal or the property it is written in or, outside of
+  any, the interface.
 
       method "SayHi" do
         annotation "org.freedesktop.DBus.Deprecated", "true"
@@ -374,6 +458,28 @@ defmodule DBus.Interface do
       DBus.Interface.__open_method__(__MODULE__, unquote(name), unquote(location))
       unquote(block)
       DBus.Interface.__close_method__(__MODULE__, unquote(location))
+    end
+  end
+
+  defp declare_signal(name, block, caller) do
+    location = location(caller)
+
+    quote do
+      DBus.Interface.__open_signal__(__MODULE__, unquote(name), unquote(location))
+      unquote(block)
+      DBus.Interface.__close_signal__(__MODULE__, unquote(location))
+    end
+  end
+
+  defp declare_arg(name, type, direction, caller) do
+    quote do
+      DBus.Interface.__arg__(
+        __MODULE__,
+        unquote(name),
+        unquote(type),
+        unquote(direction),
+        unquote(location(caller))
+      )
     end
   end
 
@@ -424,6 +530,62 @@ defmodule DBus.Interface do
   end
 
   @doc false
+  def __open_signal__(module, name, location) do
+    check_name!(name, "a signal", location)
+    what = "signal #{inspect(name)}"
+    check_not_inside!(module, what, location)
+    interface = Module.get_attribute(module, @interface)
+
+    if Enum.any?(interface.signals, &(&1.name == name)) do
+      error!(location, "#{what} is already declared: a member has one signature")
+    end
+
+    # Both names are sent with the signal, and the bus closes the connection for one
+    # that is not valid ("Valid Names").
+    if not valid_member?(name) do
+      error!(
+        location,
+        "#{what} is no valid name: it has letters, digits and _, and does not begin " <>
+          "with a digit"
+      )
+    end
+
+    # The rules are those of an error.
+    if not DBus.Error.valid_name?(interface.name) do
+      error!(
+        location,
+        "#{what} cannot be sent from #{inspect(interface.name)}, which is no valid name " <>
+          "of an interface, such as \"org.example.Hello\""
+      )
+    end
+
+    Module.put_attribute(module, @open_member, %Signal{name: name})
+  end
+
+  defp valid_member?(name) do
+    byte_size(name) <= 255 and name =~ ~r/\A[A-Za-z_][A-Za-z0-9_]*\z/
+  end
+
+  @doc false
+  def __close_signal__(module, location) do
+    signal = Module.get_attribute(module, @open_member)
+    {args, signature, types} = close_args(signal.args, location)
+
+    signal = %{
+      signal
+      | args: args,
+        signature: signature,
+        types: types,
+        annotations: Enum.reverse(signal.annotations)
+    }
+
+    interface = Module.get_attribute(module, @interface)
+    interface = %{interface | signals: [signal | interface.signals]}
+    Module.put_attribute(module, @interface, interface)
+    Module.put_attribute(module, @open_member, nil)
+  end
+
+  @doc false
   def __open_property__(module, name, type, access, opts, location) do
     check_name!(name, "a property", location)
     what = "property #{inspect(name)}"
@@ -435,14 +597,7 @@ defmodule DBus.Interface do
 
     dbus_type = check_type!(what, type, location)
 
-    # The letter means nothing else in a signature.
-    if String.contains?(type, "h") do
-      error!(
-        location,
-        "#{what} has the type #{inspect(type)}, with a file descriptor (h), " <>
-          "which a property cannot hold"
-      )
-    end
+    check_no_fd!(what, type, "a property", location)
 
     if access not in [:read, :write, :readwrite] do
       error!(
@@ -505,23 +660,41 @@ defmodule DBus.Interface do
   @doc false
   def __arg__(module, name, type, direction, location) do
     check_name!(name, "an argument", location)
-    method = Module.get_attribute(module, @open_member)
+    what = "argument #{inspect(name)}"
+    member = Module.get_attribute(module, @open_member)
+    list = args_list!(member, direction, what, location)
 
-    if not is_struct(method, Method) do
-      error!(location, "argument #{inspect(name)} is declared outside of a method")
-    end
+    check_type!(what, type, location)
+    if list == :args, do: check_no_fd!(what, type, "a signal", location)
 
-    if direction not in [:in, :out] do
-      error!(
-        location,
-        "argument #{inspect(name)} has the direction #{inspect(direction)}, " <>
-          "which is neither :in nor :out"
-      )
-    end
+    member = Map.update!(member, list, &[%Arg{name: name, type: type} | &1])
+    Module.put_attribute(module, @open_member, member)
+  end
 
-    check_type!("argument #{inspect(name)}", type, location)
-    method = Map.update!(method, direction, &[%Arg{name: name, type: type} | &1])
-    Module.put_attribute(module, @open_member, method)
+  # The field of the open member that takes the argument.
+  defp args_list!(%Method{}, {:direction, direction}, _what, _location)
+       when direction in [:in, :out],
+       do: direction
+
+  defp args_list!(%Signal{}, :no_direction, _what, _location), do: :args
+
+  defp args_list!(%Method{}, {:direction, direction}, what, location) do
+    error!(
+      location,
+      "#{what} has the direction #{inspect(direction)}, which is neither :in nor :out"
+    )
+  end
+
+  defp args_list!(%Method{name: name}, :no_direction, what, location) do
+    error!(location, "#{what} of method #{inspect(name)} needs a direction, :in or :out")
+  end
+
+  defp args_list!(%Signal{name: name}, {:direction, _direction}, what, location) do
+    error!(location, "#{what} of signal #{inspect(name)} has no direction: it only goes out")
+  end
+
+  defp args_list!(_member, _direction, what, location) do
+    error!(location, "#{what} is declared outside of a method and of a signal")
   end
 
   @doc false
@@ -538,9 +711,10 @@ defmodule DBus.Interface do
     member = Module.get_attribute(module, @open_member)
     annotated = member || Module.get_attribute(module, @interface)
 
-    # It would say something else than what the library does. On a method it means
-    # nothing.
-    if name == @emits_changed_annotation and not is_struct(annotated, Method) do
+    # It would say something else than what the library does. On a method or a signal
+    # it means nothing.
+    if name == @emits_changed_annotation and
+         (is_struct(annotated, Property) or is_struct(annotated, __MODULE__)) do
       error!(
         location,
         "annotation #{inspect(name)} is written by the library: " <>
@@ -604,8 +778,22 @@ defmodule DBus.Interface do
       %Method{name: open} ->
         error!(location, "#{what} is declared inside method #{inspect(open)}")
 
+      %Signal{name: open} ->
+        error!(location, "#{what} is declared inside signal #{inspect(open)}")
+
       %Property{name: open} ->
         error!(location, "#{what} is declared inside property #{inspect(open)}")
+    end
+  end
+
+  # The letter means nothing else in a signature.
+  defp check_no_fd!(what, type, holder, location) do
+    if String.contains?(type, "h") do
+      error!(
+        location,
+        "#{what} has the type #{inspect(type)}, with a file descriptor (h), " <>
+          "which #{holder} cannot hold"
+      )
     end
   end
 

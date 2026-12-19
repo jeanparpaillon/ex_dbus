@@ -105,6 +105,43 @@ defmodule DBus.IntrospectionTest do
     assert parse(Interface.to_xml(Player)) == {"node", [], [expected(Player)]}
   end
 
+  defmodule Mover do
+    use DBus.Interface, name: "org.example.exdbus.Mover"
+
+    property "Position", "(ii)", :read
+
+    signal "Moved" do
+      arg "to", "(ii)"
+      annotation "org.freedesktop.DBus.Deprecated", "true"
+      arg "by", "s"
+    end
+
+    signal "Stopped"
+    method "Stop"
+  end
+
+  test "the signals are between the methods and the properties, with no direction" do
+    assert parse(Interface.to_xml(Mover)) ==
+             {"node", [],
+              [
+                {"interface", [{"name", "org.example.exdbus.Mover"}],
+                 [
+                   {"method", [{"name", "Stop"}], []},
+                   {"signal", [{"name", "Moved"}],
+                    [
+                      {"arg", [{"name", "to"}, {"type", "(ii)"}], []},
+                      {"arg", [{"name", "by"}, {"type", "s"}], []},
+                      {"annotation",
+                       [{"name", "org.freedesktop.DBus.Deprecated"}, {"value", "true"}], []}
+                    ]},
+                   {"signal", [{"name", "Stopped"}], []},
+                   {"property", [{"name", "Position"}, {"type", "(ii)"}, {"access", "read"}], []}
+                 ]}
+              ]}
+
+    assert parse(Interface.to_xml(Mover)) == {"node", [], [expected(Mover)]}
+  end
+
   test "an object has its interfaces in the order given, then its children, sorted" do
     modules = [Shapes, DBus.Interfaces.Introspectable, DBus.Interfaces.Peer]
     xml = Introspection.to_xml(Enum.map(modules, & &1.__dbus_interface__()), ["b", "a_1", "B"])

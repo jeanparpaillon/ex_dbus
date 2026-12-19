@@ -3,7 +3,10 @@
 locals_without_parens = [
   method: 1,
   method: 2,
+  arg: 2,
   arg: 3,
+  signal: 1,
+  signal: 2,
   property: 3,
   property: 4,
   property: 5,

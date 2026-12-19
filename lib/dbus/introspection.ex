@@ -7,6 +7,7 @@ defmodule DBus.Introspection do
   alias DBus.Interface.Arg
   alias DBus.Interface.Method
   alias DBus.Interface.Property
+  alias DBus.Interface.Signal
 
   # The public identifier is how a reader knows the format. Nothing fetches the
   # address.
@@ -35,7 +36,8 @@ defmodule DBus.Introspection do
       "interface",
       [name: interface.name],
       Enum.map(interface.annotations, &annotation/1) ++
-        Enum.map(interface.methods, &method/1) ++ Enum.map(interface.properties, &property/1)
+        Enum.map(interface.methods, &method/1) ++
+        Enum.map(interface.signals, &signal/1) ++ Enum.map(interface.properties, &property/1)
     )
   end
 
@@ -45,6 +47,16 @@ defmodule DBus.Introspection do
       [name: method.name],
       Enum.map(method.in, &arg(&1, "in")) ++
         Enum.map(method.out, &arg(&1, "out")) ++ Enum.map(method.annotations, &annotation/1)
+    )
+  end
+
+  # An argument here "must be out", and may leave it unsaid.
+  defp signal(%Signal{} = signal) do
+    element(
+      "signal",
+      [name: signal.name],
+      Enum.map(signal.args, &element("arg", [name: &1.name, type: &1.type], [])) ++
+        Enum.map(signal.annotations, &annotation/1)
     )
   end
 
