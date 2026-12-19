@@ -3,8 +3,7 @@
 **Feature:** [#2](https://github.com/jeanparpaillon/ex_dbus/issues/2),
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repositories:** ex_dbus, and one task in erlang-dbus
-**State:** agreed on 2026-12-18, and implemented. Baseline, which §2
-describes: ex_dbus `next` at `1afc9a7`, erlang-dbus `next` at `f91b1dc`
+**State:** agreed on 2026-12-18, and implemented. Baseline: ex_dbus `next` at `1afc9a7`, erlang-dbus `next` at `f91b1dc`
 
 This is the design of the first server feature of
 [the API design](api-design.md): an interface declared once, implemented in a
@@ -73,27 +72,18 @@ Out of scope, each with its owner:
 A served object answers `Introspect` since #3, and so do the paths above it. The
 design is in [introspection](introspection.md).
 
-## 2. Today
+## 2. What it starts from
 
-- ex_dbus pins erlang-dbus at `98370cc`. Since then, erlang-dbus delivers a
-  method call to the one process that exported its path, and to nobody else
-  ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md)).
-  ex_dbus still compiles against `f91b1dc`, and serves nothing: `DBus.Bus`
-  republishes calls by destination name to a `DBus.Service` that subscribed,
-  and no call reaches a subscriber any more.
-- **The error reply that takes the service off the bus is built here.**
-  `DBus.Message.error/2` sets the serial of the error to the serial of the
-  call, and neither `REPLY_SERIAL` nor `DESTINATION`. The specification
-  requires `REPLY_SERIAL` in an `ERROR` ("Method Calls"), and `dbus-daemon`
-  closes a connection that sends one without it. Checked on a private bus
-  with erlang-dbus `f91b1dc` alone: such a message is sent, and the
-  connection exits with `{recv_error, closed}`. erlang-dbus's own builders
-  set both fields. `DBus.Message.method_return/1` sets them too, which is
-  why replies worked.
-- `DBus` and `DBus.Bus` are second implementations of `dbus:start_link/1,2`
-  and `dbus_bus`, not wrappers of them.
-- There is no test beyond an empty doctest, and CI runs `mix test` without a
-  bus.
+erlang-dbus delivers a method call to the one process that exported its path, and
+to nobody else
+([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md)).
+
+**An error reply that is built by hand can take the service off the bus.** The
+specification requires `REPLY_SERIAL` in an `ERROR` ("Method Calls"), and
+`dbus-daemon` closes a connection that sends one without it. Checked on a private
+bus with erlang-dbus alone: such a message is sent, and the connection exits with
+`{recv_error, closed}`. erlang-dbus's own builders set `REPLY_SERIAL` and
+`DESTINATION`.
 
 ## 3. Design
 
@@ -107,7 +97,7 @@ answers on the paths above the objects ([introspection](introspection.md), §3.5
 |---|---|---|
 | `DBus` | `:dbus` | `start_link/1,2`, `get_conn/1`, `get_proxy/1` and `stop/1` delegate; `start_link/1,2` then adds `DBus.Tree`. `child_spec/1` stays, so `{DBus, [:session]}` does. `get_conn/1` and `get_proxy/1` return a pid or `nil` |
 | `DBus.Connection` | `:dbus_connection` | gains `export/2,3`, `unexport/2` and `reply/3`. Moves from `lib/connection.ex` to `lib/dbus/connection.ex` |
-| `DBus.Bus` | `:dbus_bus` | `request_name/2,3`, `add_match/2` and `remove_match/2`, on the pid `DBus.get_proxy/1` returns. It is no longer a proxy module: `register_service/3`, `unregister_service/2`, `get_name_owner/2`, `has_interface?/4` and `DBus.Bus.ServiceMonitor` go |
+| `DBus.Bus` | `:dbus_bus` | `request_name/2,3`, `add_match/2` and `remove_match/2`, on the pid `DBus.get_proxy/1` returns. It is not a proxy module |
 | `DBus.Proxy`, `DBus.RPC` | `:dbus_proxy`, `:dbus_rpc` | none |
 
 `DBus.Bus.request_name/3` returns what `dbus_bus:request_name/3` does:
@@ -147,11 +137,9 @@ would have built.
 - The records `dbus_message`, `dbus_header` and `dbus_variant` stay
   extracted from `dbus/include/dbus.hrl`. A variant in a body is a
   `dbus_variant` record.
-- **Removed:** the setters that built a message step by step
-  (`path/2`, `body/3`…), the `errors` accumulator, the check of a call
-  against a `DBus.Schema`, `signal/3` (it comes back with #5, on
-  erlang-dbus's builder) and the `allow_interactive_authorization` flag,
-  which `:dbus_method_call` has no option for.
+- **Not there:** functions that build a message step by step, and the
+  `allow_interactive_authorization` flag, which `:dbus_method_call` has no
+  option for. `signal/3` comes with #5.
 
 ### 3.3 The contract: `DBus.Interface`
 
@@ -409,19 +397,8 @@ object behind it. It is the order of GDBus, zbus and QtDBus
 
 ### 3.9 What is removed
 
-The old server side cannot work on the new delivery, and the design keeps
-no compatibility layer.
-
-| Removed | With |
-|---|---|
-| The current `DBus.Service`, `DBus.Bus.ServiceMonitor`, `DBus.Router`, `DBus.Router.Protocol` | the wrappers (8.1): they stand on `DBus.Bus.register_service/3` |
-| `DBus.Schema`, `DBus.Schema.*`, `DBus.DOM.*`, `DBus.XML`, `DBus.Interfaces`, `DBus.Interfaces.*` | `DBus.Message` (8.2): it is their last caller |
-| `DBus.Types` | 8.2: nothing calls it |
-| `examples/` from the compilation of `:dev` | 8.1. The tray-icon files stay in the tree, not compiled, until #7 ports them; `examples/schemas/` goes |
-
-The introspection XML writer and the `Properties` forwarding code are in the
-history of the repository for #3 and #8 to read. They are written again on
-the contract, not adapted.
+All of the earlier API, with no compatibility layer: it could not work on the new
+delivery. It is in the history of the repository.
 
 ## 4. Checked against the model
 
@@ -543,9 +520,8 @@ for Elixir `~> 1.18`, the oldest version CI runs.
    supervision. The rule the decision was written for holds: no application
    code runs in a process shared between objects.
 2. **A call with no `INTERFACE`** is not in the design. §3.4 decides it.
-3. **The old modules go now**, not in stage 6 (F6.2): §3.9. #7 is left with
-   porting the example.
-4. **`DBus.Message` loses its step-by-step setters.** Decision 7 makes it a
+3. **The modules of the earlier API go now**, not in stage 6 (F6.2): §3.9.
+4. **`DBus.Message` has no step-by-step setters.** Decision 7 makes it a
    wrapper, and erlang-dbus's builders take their fields at once.
 5. **`handle_method/4` has no `{:stop, …}` return**, as in the design; rebus
    has one. A server stops from `handle_info/2`.
@@ -557,8 +533,8 @@ The questions this plan left open, as answered on 2026-12-18.
 1. **`get_args/1` is erlang-dbus's** (task 7.7). The ambiguity between `ss`
    and `(ss)` is in what erlang-dbus hands to any serving process, so it is
    resolved there and not from ex_dbus's contract.
-2. **Every old module is removed in this feature** (§3.9), and the
-   tray-icon example stays in the tree, uncompiled, until #7.
+2. **Every module of the earlier API is removed in this feature** (§3.9). The
+   tray-icon example is #7's.
 3. **A handler that raises keeps its object alive**, with the state it had
    before the call. The caller reads a fixed text and the exception goes to
    the log. Answering `Failed` and letting the server restart with a new

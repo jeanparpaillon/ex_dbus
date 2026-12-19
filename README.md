@@ -9,8 +9,10 @@ native implementation of the protocol: there is no binding to `libdbus`.
 
 ## Status
 
-This is a rewrite in progress. Serving methods and properties works, and is what
-this page shows. The [last section on serving](#not-there-yet) says what is missing.
+Serving an object works: its methods, properties and signals, and the name of the
+service. It is what this page shows, and a desktop can see it: the guide
+[An icon in the tray](guides/tray-icon.md) serves an icon and its menu. Calling the
+service of another program from its contract [is not there yet](#not-there-yet).
 
 It is not on Hex: the `ex_dbus` 0.1 found there is the previous API, which has
 nothing in common with this one.
@@ -324,7 +326,7 @@ end
 | Calling the service of another program through its contract | [#8](https://github.com/jeanparpaillon/ex_dbus/issues/8) |
 | Receiving the signals of another program | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
 
-The design is in [the API design](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md),
+The design of the whole is in [the API design](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md),
 [the design of method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md),
 [that of introspection](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/introspection.md),
 [that of properties](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/properties.md),
@@ -340,17 +342,6 @@ dbus-run-session -- mix test
 The tests that cross a bus are excluded, with a warning, when
 `DBUS_SESSION_BUS_ADDRESS` is not set, and those that call `dbus-send` or `busctl`
 when it is not installed. When `CI` is set, the run fails instead.
-
-## Tray icons
-
-`examples/dbus_tray_icon` is written for the previous API. It is not compiled,
-and does not work, until it is ported ([#7](https://github.com/jeanparpaillon/ex_dbus/issues/7)).
-
-To enable StatusNotifierItem and DBusMenu on Ubuntu:
-
-1. `sudo apt install libappindicator3-1`
-2. `sudo apt install gnome-shell-extension-appindicator`
-3. restart the session
 
 ## License
 

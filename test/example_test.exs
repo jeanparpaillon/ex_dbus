@@ -6,27 +6,23 @@ defmodule DBus.ExampleTest.Readme do
   def blocks(language) do
     [_before, section] = "README.md" |> File.read!() |> String.split("\n## Serving an object\n")
     [example | _subsections] = String.split(section, "\n### ", parts: 2)
-
-    ~r/^```#{language}\n(.*?)^```$/ms
-    |> Regex.scan(example, capture: :all_but_first)
-    |> List.flatten()
+    DBus.CodeBlocks.blocks(example, language)
   end
 end
 
 defmodule DBus.ExampleTest do
   use ExUnit.Case, async: true
 
+  alias DBus.CodeBlocks
   alias DBus.ExampleTest.Readme
 
-  # All of the file but its comments, and the line that keeps the script alive.
   test "the README shows examples/hello.exs" do
-    code =
-      "examples/hello.exs"
-      |> File.read!()
-      |> String.replace(~r/^#.*\n/m, "")
-      |> String.trim_leading()
+    assert Enum.join(Readme.blocks("elixir"), "\n") == CodeBlocks.script("examples/hello.exs")
+  end
 
-    assert Enum.join(Readme.blocks("elixir"), "\n") <> "\nProcess.sleep(:infinity)\n" == code
+  test "the guide of the tray icon shows examples/tray_icon.exs" do
+    blocks = "guides/tray-icon.md" |> File.read!() |> CodeBlocks.blocks("elixir")
+    assert Enum.join(blocks, "\n") == CodeBlocks.script("examples/tray_icon.exs")
   end
 end
 

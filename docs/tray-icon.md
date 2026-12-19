@@ -3,7 +3,7 @@
 **Feature:** [#7](https://github.com/jeanparpaillon/ex_dbus/issues/7),
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repository:** ex_dbus only
-**State:** agreed on 2026-12-19. §8 has the decisions.
+**State:** agreed on 2026-12-19, and implemented. §8 has the decisions.
 Baseline: ex_dbus `next` at `90722ed`, which pins erlang-dbus at `189377f`
 
 This is the design of F6.1 to F6.3 in [the API design](api-design.md). It adds nothing to the

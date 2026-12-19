@@ -66,7 +66,7 @@ defmodule DBus.MixProject do
   defp docs do
     [
       main: "readme",
-      extras: ["README.md"],
+      extras: ["README.md", "guides/tray-icon.md"],
       groups_for_modules: [
         Contract: [
           DBus.Interface,

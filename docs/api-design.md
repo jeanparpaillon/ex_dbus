@@ -1,15 +1,14 @@
 # Server-side API design
 
-Status: agreed design, not yet implemented. Decided on 2026-12-18.
-Baseline: ex_dbus `next` at `8274f07`, erlang-dbus `next` at `beed842`.
+Status: decided on 2026-12-18. The server side is implemented, but for F1.3 and F3.5
+to F3.7. Stages 4 and 5 are not.
 Tracked as the story
 [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1),
 whose features are cut by outcome and cite the feature numbers below.
 
 This document describes how an application exposes objects on D-Bus with
-ex_dbus. It replaces `DBus.Schema`, `DBus.Router` and the current
-`DBus.Service`. There is no compatibility layer: the old modules are removed,
-not deprecated.
+ex_dbus. An earlier API existed, with nothing in common and no compatibility layer: it
+is in the history of the repository, before this document.
 
 ## User story
 
@@ -24,8 +23,7 @@ service through a proxy is served by the last milestone of the same story.
 
 ### Acceptance criteria
 
-- The tray-icon example needs no router, no schema tree surgery and no
-  hand-built reply message.
+- The tray-icon example builds no reply message by hand.
 - `org.freedesktop.DBus.Properties` (`Get`, `Set`, `GetAll`) and
   `org.freedesktop.DBus.Introspectable` work on every exported object without
   the application declaring them.
@@ -44,16 +42,13 @@ service through a proxy is served by the last milestone of the same story.
 
 The rule that follows: **when the DSL needs a protocol mechanism that
 erlang-dbus lacks, it is added to erlang-dbus first**, and ex_dbus wraps it.
-Three such prerequisites are open in erlang-dbus's tracker:
+Three such prerequisites were added to erlang-dbus:
 
 | Issue | Provides | Needed by |
 |---|---|---|
 | [erlang-dbus#50](https://github.com/jeanparpaillon/erlang-dbus/issues/50) | A call delivered to the one process serving its path; `UnknownObject` and `UnknownMethod` replied otherwise | Every server feature |
 | [erlang-dbus#49](https://github.com/jeanparpaillon/erlang-dbus/issues/49) | Building and emitting a signal | F2.5, F2.6, F3.7 |
-| [erlang-dbus#51](https://github.com/jeanparpaillon/erlang-dbus/issues/51) | `Peer`, answered on any path. The issue also lists the three other standard interfaces, which are ex_dbus's: it is to be narrowed | Tools that probe a service (`busctl`, `d-feet`) |
-
-Match rules (`dbus_bus:add_match/2`, `remove_match/2`) are in erlang-dbus since
-`beed842`. ex_dbus still pins `98370cc`, which has none.
+| [erlang-dbus#51](https://github.com/jeanparpaillon/erlang-dbus/issues/51) | `Peer`, answered on any path | Tools that probe a service (`busctl`, `d-feet`) |
 
 ## Three layers
 
@@ -127,8 +122,7 @@ children = [
    The connection delivers each call to the server of its path, and the service
    dispatches nothing: it supervises the servers and owns the name. It never
    runs application code.
-3. **Naming.** The contract module is `DBus.Interface`. `DBus.Schema`, `node`,
-   `import from`, `callback`, `getter` and `setter` are removed.
+3. **Naming.** The contract module is `DBus.Interface`.
 4. **Standard interfaces.** `Introspectable`, `Properties` and
    `ObjectManager` need the contract and are implemented in ex_dbus. `Peer`
    needs none and is answered by erlang-dbus (erlang-dbus#51).
@@ -239,7 +233,7 @@ tests.
   `export/4`, for one server answering for a path and everything below it.
   It wraps the `subtree` option of `dbus_connection:export/3`
   ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md)).
-  This replaces `DBus.Router`. The subtree at `/` is not available: `DBus` holds
+  The subtree at `/` is not available: `DBus` holds
   it, to answer `Introspect` on the paths above the objects of every service of
   the connection ([introspection](introspection.md), §3.5).
 - **F3.7** `ObjectManager` as an opt-in on a path, with `InterfacesAdded` and
@@ -268,40 +262,11 @@ collisions between interfaces are resolved) is still to be specified.
   implementation (F3.2) and proxy. The RPC-forwarding code currently in that
   module becomes the proxy.
 
-### Stage 6 — Migration
+### Stage 6 — Example and guides
 
-- **F6.1** Tray-icon example ported to the three layers.
-- **F6.2** `DBus.Schema`, `DBus.Router`, `DBus.DOM.*` handler slots,
-  `replace_interface` and the `{:call, pid, atom}` handle removed.
+- **F6.1** Tray-icon example on the three layers ([tray icon](tray-icon.md)).
+- **F6.2** The modules of the earlier API removed.
 - **F6.3** Guides and module documentation for the three layers.
-
-## Motivation: state of `next`
-
-- `DBus.Schema` mixes the interface contract, the object paths and handler
-  captures in one compile-time tree.
-- `DBus.Service` is a behaviour, the name owner, the schema holder, the object
-  registry and the process every handler runs in.
-- Three handler mechanisms coexist: the schema `callback`, the `Router`
-  protocol with `:skip`, and `register_object(path, pid)`, which forwards the
-  raw message and leaves the reply to the receiving process.
-- Server-side properties do not work. `getter`, `setter` and
-  `Router.get_property/set_property` have no caller, and
-  `DBus.Interfaces.Properties` forwards `Get` and `Set` by RPC to a
-  `destination` the service context never sets.
-- There is no signal emission from a service, no `PropertiesChanged`, no
-  `ObjectManager` and no `NameLost` handling.
-- Handlers return `{:ok, [:string], ["Hello"]}`, repeating types the contract
-  already declares, and receive their arguments bare or as a tuple depending on
-  arity.
-
-Probed on a private session bus with `dbus-send`, on the baseline above:
-
-- A method call with a schema callback is answered.
-- **Any error reply takes the service off the bus.** The bus closes the
-  connection when ex_dbus sends one (unknown path, unknown method, `Peer.Ping`),
-  the caller gets `NoReply`, and after the connection restarts the well-known
-  name is not requested again.
-- `Introspect` answers `<node/>`: none of the interfaces of the object.
 
 ## Prior art
 

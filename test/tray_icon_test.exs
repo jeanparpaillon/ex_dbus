@@ -40,7 +40,13 @@ defmodule DBus.TrayIconTest do
 
   @moduletag timeout: 120_000
 
-  @command "mix run --no-halt examples/tray_icon.exs"
+  # The first command of the guide.
+  @external_resource "guides/tray-icon.md"
+  @command "guides/tray-icon.md"
+           |> File.read!()
+           |> DBus.CodeBlocks.blocks("sh")
+           |> hd()
+           |> String.trim()
   # It starts a VM, and may compile.
   @started 60_000
   @timeout 5_000
