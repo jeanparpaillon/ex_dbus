@@ -44,9 +44,53 @@ defmodule DBus.NamesTest do
     object "/org/example/exdbus/Names", Probe
   end
 
+  defmodule Nameless do
+    use DBus.Service
+
+    object "/org/example/exdbus/Names", Probe
+  end
+
   setup do
     Process.register(self(), __MODULE__)
     :ok
+  end
+
+  describe "the name of a service" do
+    test "may be none: the service answers to the unique name of its connection",
+         %{client: client} do
+      start_supervised!({Nameless, bus: :session})
+      unique = Bus.unique_name(DBus.get_proxy(:session))
+
+      assert ping(client, unique) == {:ok, "pong"}
+      # It asked for nothing: the bus has no other name for this connection.
+      assert names_of(client, unique) == [unique]
+
+      :ok = stop_supervised(Nameless)
+
+      assert {:error, {"org.freedesktop.DBus.Error.UnknownObject", _text}} = ping(client, unique)
+    end
+
+    test "may be given when it starts", %{client: client} do
+      start_supervised!({Nameless, bus: :session, name: @name})
+      assert ping(client) == {:ok, "pong"}
+    end
+
+    test "is the one given when it starts, if its module has one too", %{client: client} do
+      start_supervised!({Service, bus: :session, name: @name <> ".Other"})
+
+      assert ping(client, @name <> ".Other") == {:ok, "pong"}
+      assert names_of(client, owner(client, @name <> ".Other")) |> Enum.member?(@name) == false
+    end
+
+    test "is a string, and the only options are those of a service" do
+      assert_raise ArgumentError, ~r/name: is the name/, fn ->
+        Service.start_link(bus: :session, name: :hello)
+      end
+
+      assert_raise ArgumentError, ~r/:path is not an option/, fn ->
+        Service.start_link(bus: :session, path: "/")
+      end
+    end
   end
 
   describe "a service that stops" do
@@ -140,6 +184,12 @@ defmodule DBus.NamesTest do
       call(client, @dbus, "/org/freedesktop/DBus", @dbus, "GetNameOwner", "s", [name])
 
     owner
+  end
+
+  defp names_of(client, unique) do
+    {:ok, names} = call(client, @dbus, "/org/freedesktop/DBus", @dbus, "ListNames")
+
+    for name <- names, name == unique or owner(client, name) == unique, do: name
   end
 
   # The first signals of a connection are about its unique name.

@@ -19,10 +19,15 @@ defmodule DBus.ServiceCompileTest do
     assert %{line: 3} = refused("object :path, Hello.Server")
   end
 
-  test "a name that is missing or is not a string is refused" do
-    for use <- ["use DBus.Service", "use DBus.Service, name: Hello"] do
-      assert %{line: 2, description: description} = refused("", use)
-      assert description =~ "name:"
+  test "an option that is wrong, or is none, is refused" do
+    for {options, text} <- [
+          {"name: Hello", "name: is the name to request"},
+          {~s(nam: "org.example.Hello"), ":nam is not an option"},
+          {"bus: :session", ":bus is not an option"},
+          {~s("org.example.Hello"), "keyword list"}
+        ] do
+      assert %{line: 2, description: description} = refused("", "use DBus.Service, #{options}")
+      assert description =~ text
     end
   end
 

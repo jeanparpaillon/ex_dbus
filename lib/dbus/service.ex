@@ -21,6 +21,17 @@ defmodule DBus.Service do
   connection delivers the calls to its path. The service supervises them and owns
   the name. It sees no call, and runs no code of the application.
 
+  ## Name
+
+  `name:` is the well-known name to request. It is given to `use DBus.Service`, or when
+  the service starts, for a name that is not known before. The one given at start wins:
+
+      {Tray.Service, bus: :session, name: "org.example.Tray-\#{System.pid()}"}
+
+  A service may have no name. Its clients then know it by the unique name of its
+  connection, `DBus.Bus.unique_name/1`, which the application gives them. A client that
+  the application calls knows it too, as the sender of the call.
+
   ## Start
 
   The objects are served first, in the order they are written, and the name is
@@ -61,23 +72,26 @@ defmodule DBus.Service do
 
   alias DBus.Bus
   alias DBus.Server
+  alias DBus.Service.Options
 
   require Logger
 
   @typedoc """
   `:bus` is an address, as `DBus.start_link/1` takes it. It is required.
+
+  The others are those of `use DBus.Service`, in place of what was given there.
   """
-  @type option() :: {:bus, DBus.address()}
+  @type option() :: {:bus, DBus.address()} | {:name, String.t() | nil}
 
   # For the servers to finish with their calls, all of them together.
   @finish_timeout 5_000
 
-  @name :__dbus_service_name__
+  @options :__dbus_service_options__
   @paths :__dbus_service_paths__
   @objects :__dbus_service_objects__
 
   @doc false
-  defmacro __using__(opts) do
+  defmacro __using__(opts \\ []) do
     Module.put_attribute(__CALLER__.module, @objects, [])
 
     quote do
@@ -106,12 +120,12 @@ defmodule DBus.Service do
 
   @doc false
   defmacro __before_compile__(env) do
-    name = Module.get_attribute(env.module, @name)
+    options = Module.get_attribute(env.module, @options)
     objects = env.module |> Module.get_attribute(@objects) |> Enum.reverse()
 
     quote do
       @doc false
-      def __dbus_name__, do: unquote(name)
+      def __dbus_options__, do: unquote(options)
 
       # A function, and not a value: the arguments of a server are evaluated
       # when the service starts, and not when the application is compiled.
@@ -141,13 +155,13 @@ defmodule DBus.Service do
 
   @doc false
   def __start__(module, opts, location) do
-    case Keyword.fetch(opts, :name) do
-      {:ok, name} when is_binary(name) ->
-        Module.put_attribute(module, @name, name)
+    case Options.check(opts) do
+      :ok ->
+        Module.put_attribute(module, @options, opts)
         Module.put_attribute(module, @paths, [])
 
-      _ ->
-        error!(location, "use DBus.Service needs the name to request, a string, name:")
+      {:error, description} ->
+        error!(location, "use DBus.Service: #{description}")
     end
   end
 
@@ -175,16 +189,21 @@ defmodule DBus.Service do
   @doc false
   @spec start_link(module(), [option()]) :: GenServer.on_start()
   def start_link(module, opts) do
-    GenServer.start_link(__MODULE__, {module, Keyword.fetch!(opts, :bus)})
+    {bus, opts} = Keyword.pop!(opts, :bus)
+
+    GenServer.start_link(
+      __MODULE__,
+      {module, bus, Options.merge!(module.__dbus_options__(), opts)}
+    )
   end
 
   @impl GenServer
-  def init({module, bus}) do
+  def init({module, bus, opts}) do
     # For the supervisor of the servers, which is linked: its end is a message,
     # and `terminate/2` runs when this process is told to stop.
     Process.flag(:trap_exit, true)
 
-    name = module.__dbus_name__()
+    name = opts[:name]
 
     with {:ok, conn, proxy} <- fetch_bus(bus),
          monitor = Process.monitor(conn),
@@ -248,6 +267,8 @@ defmodule DBus.Service do
     end
   end
 
+  defp request_name(_proxy, nil, _servers), do: :ok
+
   # `terminate/2` is not called for a start that fails.
   defp request_name(proxy, name, servers) do
     case Bus.request_name(proxy, name, [:do_not_queue]) do
@@ -263,6 +284,8 @@ defmodule DBus.Service do
         {:error, {:name, name, reason}}
     end
   end
+
+  defp release_name(_proxy, nil), do: :ok
 
   defp release_name(proxy, name) do
     case Bus.release_name(proxy, name) do

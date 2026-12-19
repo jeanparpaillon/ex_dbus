@@ -95,8 +95,8 @@ wins: a command line has `--replace`, and the name of a tray icon has the pid of
 the bus: `:stop` is `do_not_queue`.
 
 `bus:` is still given at start only. An option that does not exist, or with a wrong value, is a
-`CompileError` in `use` and an `ArgumentError` at start. So is an option about the name in a
-service that has none.
+`CompileError` in `use` and an `ArgumentError` at start. So is, at start only, an option about
+the name for a service that has none: `use` cannot tell.
 
 ### 3.2 What the service does
 

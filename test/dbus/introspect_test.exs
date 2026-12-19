@@ -139,7 +139,7 @@ defmodule DBus.IntrospectTest do
 
   describe "the paths above the objects" do
     test "lead from / down to each, again after the connection is lost", %{client: client} do
-      name = Here.__dbus_name__()
+      name = Here.__dbus_options__()[:name]
       :ok = Connection.subscribe(client.conn)
       rule = [type: :signal, member: "NameOwnerChanged", arg: {0, name}]
       :ok = DBus.Bus.add_match(client.bus, rule)
@@ -273,13 +273,13 @@ defmodule DBus.IntrospectTest do
     end
 
     test "introspect lists the method of the contract" do
-      output = busctl(["introspect", Here.__dbus_name__(), @path])
+      output = busctl(["introspect", Here.__dbus_options__()[:name], @path])
       assert output =~ ~r/^org\.example\.Hello +interface /m
       assert output =~ ~r/^\.SayHello +method +s +s /m
     end
 
     test "tree finds the object" do
-      assert String.split(busctl(["tree", "--list", Here.__dbus_name__()])) ==
+      assert String.split(busctl(["tree", "--list", Here.__dbus_options__()[:name]])) ==
                ["/", "/org", "/org/example", "/org/example/exdbus", @path]
     end
   end

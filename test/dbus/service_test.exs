@@ -291,7 +291,9 @@ defmodule DBus.ServiceTest do
     on_exit(fn -> Application.delete_env(:ex_dbus, :test_greeting) end)
     start_supervised!({Late, bus: :session})
 
-    assert call(client, Late.__dbus_name__(), @hello_path, @hello, "SayHello", "s", ["Ada"]) ==
+    assert call(client, Late.__dbus_options__()[:name], @hello_path, @hello, "SayHello", "s", [
+             "Ada"
+           ]) ==
              {:ok, "started Ada"}
   end
 
