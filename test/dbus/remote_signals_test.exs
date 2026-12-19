@@ -9,6 +9,8 @@ defmodule DBus.RemoteSignalsTest do
   alias DBus.RemoteObject
   alias DBus.Server
 
+  require Message
+
   @timeout 5_000
   @path "/org/example/exdbus/Radio"
   @radio "org.example.exdbus.Radio"
@@ -24,6 +26,17 @@ defmodule DBus.RemoteSignalsTest do
     end
 
     signal "Silent"
+
+    property "Volume", "u", :readwrite
+    property "Station", "s", :readwrite, emits_changed: :invalidates
+    property "Uptime", "u", :read, emits_changed: false
+    property "Presets", "a{sv}", :read
+  end
+
+  # On the same object.
+  defmodule Clock.Interface do
+    use DBus.Interface, name: "org.example.exdbus.Clock"
+    property "Volume", "u", :read
   end
 
   # What a client may believe of the same interface.
@@ -35,18 +48,35 @@ defmodule DBus.RemoteSignalsTest do
     end
 
     signal "Silent"
+
+    property "Volume", "s", :readwrite
+    property "Uptime", "u", :read
   end
 
   defmodule Radio do
-    use DBus.Server, interfaces: [Radio.Interface]
+    use DBus.Server, interfaces: [Radio.Interface, Clock.Interface]
 
     @impl true
-    def init(_args), do: {:ok, nil}
+    def init(_args), do: {:ok, 5}
 
     @impl true
     def handle_method(_member, _args, _call, state), do: {:reply, [], state}
 
     @impl true
+    def handle_get("Volume", _call, volume), do: {:reply, volume, volume}
+    def handle_get(_name, _call, _volume), do: raise("not asked for")
+
+    # The volume has a limit.
+    @impl true
+    def handle_set("Volume", volume, _call, _volume), do: {:ok, min(volume, 11)}
+    def handle_set(_name, _value, _call, volume), do: {:ok, volume}
+
+    @impl true
+    def handle_info({:changed, interface, values}, state) do
+      :ok = Server.properties_changed(interface, values)
+      {:noreply, state}
+    end
+
     def handle_info({:emit, name, args}, state) do
       :ok = Server.emit(Radio.Interface, name, args)
       {:noreply, state}
@@ -311,6 +341,111 @@ defmodule DBus.RemoteSignalsTest do
     end
   end
 
+  describe "watch/2" do
+    test "gives the new values, after a Set and after a change of the application", context do
+      {:ok, ref} = RemoteObject.watch(context.object, Radio.Interface)
+
+      # The value is that of the service, and not the one that was set.
+      :ok = Radio.Interface.set_volume(context.object, 20)
+      assert next() == {:dbus_properties, ref, %{"Volume" => 11}, []}
+
+      presets = %{"a" => 1, "b" => "two"}
+      send(context.radio, {:changed, Radio.Interface, %{"Volume" => 3, "Presets" => presets}})
+      assert next() == {:dbus_properties, ref, %{"Volume" => 3, "Presets" => presets}, []}
+    end
+
+    test "gives the name alone when the service does", context do
+      {:ok, ref} = RemoteObject.watch(context.object, Radio.Interface)
+      :ok = Radio.Interface.set_station(context.object, "a")
+      assert next() == {:dbus_properties, ref, %{}, ["Station"]}
+    end
+
+    test "leaves out the other interfaces of the object", context do
+      {:ok, radio} = RemoteObject.watch(context.object, Radio.Interface)
+      send(context.radio, {:changed, Clock.Interface, %{"Volume" => 1}})
+      send(context.radio, {:changed, Radio.Interface, %{"Volume" => 2}})
+      assert next() == {:dbus_properties, radio, %{"Volume" => 2}, []}
+
+      # Both rules are there now, and each signal still has one subscriber.
+      {:ok, clock} = RemoteObject.watch(context.object, Clock.Interface)
+      send(context.radio, {:changed, Clock.Interface, %{"Volume" => 3}})
+      send(context.radio, {:changed, Radio.Interface, %{"Volume" => 4}})
+      assert next() == {:dbus_properties, clock, %{"Volume" => 3}, []}
+      assert next() == {:dbus_properties, radio, %{"Volume" => 4}, []}
+    end
+
+    test "checks the properties against the contract", context do
+      {:ok, ref} = RemoteObject.watch(context.object, Radio.Other)
+
+      # It has neither of these, and nothing is left to say.
+      send(context.radio, {:changed, Radio.Interface, %{"Station" => "a", "Presets" => %{}}})
+
+      # The volume is of another type.
+      changed = %{"Volume" => 1, "Presets" => %{}, "Station" => "a"}
+      send(context.radio, {:changed, Radio.Interface, changed})
+      assert next() == {:dbus_properties, ref, %{}, ["Volume"]}
+
+      assert RemoteObject.get(context.object, Radio.Other, "Volume") ==
+               {:error, {:bad_reply, "u"}}
+    end
+
+    test "gives a name once, that the service has twice", context do
+      {:ok, ref} = RemoteObject.watch(context.object, Radio.Other)
+      uptime = Message.dbus_variant(type: :uint32, value: 7)
+      args = [@radio, %{"Volume" => 1, "Uptime" => uptime}, ["Volume", "Missing"]]
+
+      %{conn: DBus.get_conn(context.service)}
+      |> forge(@path, "org.freedesktop.DBus.Properties", "PropertiesChanged", "sa{sv}as", args)
+
+      assert next() == {:dbus_properties, ref, %{"Uptime" => 7}, ["Volume"]}
+    end
+
+    test "goes with a subscription to the signal itself", context do
+      {:ok, ref} = RemoteObject.watch(context.object, Radio.Interface)
+
+      {:ok, signal} =
+        RemoteObject.subscribe(context.object, Interfaces.Properties, "PropertiesChanged")
+
+      :ok = Radio.Interface.set_volume(context.object, 2)
+      messages = Enum.sort_by([next(), next()], &elem(&1, 0))
+
+      assert messages == [
+               {:dbus_properties, ref, %{"Volume" => 2}, []},
+               {:dbus_signal, signal, "PropertiesChanged", [@radio, %{"Volume" => 2}, []]}
+             ]
+    end
+
+    test "is ended by unsubscribe/2, with its rule and its messages", context do
+      rule =
+        "type='signal',sender='#{context.name}',path='#{@path}'," <>
+          "interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='#{@radio}'"
+
+      {:ok, ref} = RemoteObject.watch(context.object, Radio.Interface)
+      {:ok, silent} = RemoteObject.subscribe(context.object, Radio.Interface, "Silent")
+      assert rule?(rule)
+
+      :ok = Radio.Interface.set_volume(context.object, 1)
+      emit(context, "Silent", [])
+      assert_receive {:dbus_signal, ^silent, "Silent", []}, @timeout
+
+      assert RemoteObject.unsubscribe(context.object, ref) == :ok
+      assert Process.info(self(), :messages) == {:messages, []}
+      refute rule?(rule)
+
+      :ok = Radio.Interface.set_volume(context.object, 2)
+      emit(context, "Silent", [])
+      assert next() == {:dbus_signal, silent, "Silent", []}
+    end
+
+    test "says why there is no subscription", context do
+      assert RemoteObject.watch(%{context.object | destination: "none"}, Radio.Interface) ==
+               {:error, {:invalid_destination, "none"}}
+
+      assert RemoteObject.watch(%{context.object | bus: context.client.conn}, Radio.Interface) ==
+               {:error, :no_supervisor}
+    end
+  end
+
   describe "unsubscribe/2" do
     test "removes the rule from the bus, and nothing more arrives", context do
       {:ok, ref} = RemoteObject.subscribe(context.object, Radio.Interface, "Tuned")
@@ -446,7 +581,9 @@ defmodule DBus.RemoteSignalsTest do
   defp own_name, do: DBus.Bus.unique_name(DBus.get_proxy(:session))
 
   defp next do
-    assert_receive message when elem(message, 0) in [:dbus_signal, :DOWN], @timeout
+    assert_receive message when elem(message, 0) in [:dbus_signal, :dbus_properties, :DOWN],
+                   @timeout
+
     message
   end
 

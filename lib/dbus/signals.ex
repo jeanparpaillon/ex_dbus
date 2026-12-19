@@ -1,7 +1,7 @@
 defmodule DBus.Signals do
   @moduledoc false
   # Passes the signals of a connection to the processes that asked for them, through
-  # `DBus.RemoteObject.subscribe/3`.
+  # `DBus.RemoteObject.subscribe/3` and `watch/2`.
   #
   # A connection gives every signal to every process that subscribes to it, and a match rule
   # belongs to the connection. So there is one of these per connection, which `DBus.start_link/2`
@@ -14,8 +14,8 @@ defmodule DBus.Signals do
 
   use GenServer
 
-  alias DBus.{Connection, Interfaces, Message, RemoteObject}
-  alias DBus.Interface.Signal
+  alias DBus.{Connection, Interface, Interfaces, Message, RemoteObject}
+  alias DBus.Interface.{Property, Signal}
   alias DBus.Server.Reply
 
   require Logger
@@ -37,11 +37,14 @@ defmodule DBus.Signals do
     owners: %{}
   ]
 
+  # `watch` is the contract whose properties are watched, when the signal is `PropertiesChanged`
+  # and its subscriber wants what it says, and not its arguments.
   @type wanted() :: %{
           destination: String.t(),
           path: String.t(),
           interface: String.t(),
-          signal: Signal.t()
+          signal: Signal.t(),
+          watch: module() | nil
         }
 
   @doc """
@@ -91,6 +94,7 @@ defmodule DBus.Signals do
   defp flush(ref) do
     receive do
       {:dbus_signal, ^ref, _name, _args} -> flush(ref)
+      {:dbus_properties, ^ref, _changed, _invalidated} -> flush(ref)
     after
       0 -> :ok
     end
@@ -191,7 +195,9 @@ defmodule DBus.Signals do
 
   # The owner comes first: it is to be known when the first signal comes.
   defp wanted_rules(%{destination: name} = wanted) do
-    signal = {:signal, name, wanted.path, wanted.interface, wanted.signal.name}
+    # The first argument of `PropertiesChanged` is the interface of the properties.
+    arg = if wanted.watch, do: [arg: {0, wanted.watch.__dbus_interface__().name}], else: []
+    signal = {:signal, name, wanted.path, wanted.interface, wanted.signal.name, arg}
     if well_known?(name), do: [{:owner, name}, signal], else: [signal]
   end
 
@@ -201,14 +207,12 @@ defmodule DBus.Signals do
   defp well_known?(_name), do: true
 
   defp write({:owner, name}) do
-    write({:signal, @bus, @bus_path, @bus, "NameOwnerChanged"}, arg: {0, name})
+    write({:signal, @bus, @bus_path, @bus, "NameOwnerChanged", arg: {0, name}})
   end
 
-  defp write(signal), do: write(signal, [])
-
-  defp write({:signal, sender, path, interface, member}, more) do
+  defp write({:signal, sender, path, interface, member, arg}) do
     rule = [type: :signal, sender: sender, path: path, interface: interface, member: member]
-    with {:error, reason} <- :dbus_match.to_binary(rule ++ more), do: {:error, {:marshal, reason}}
+    with {:error, reason} <- :dbus_match.to_binary(rule ++ arg), do: {:error, {:marshal, reason}}
   end
 
   # All of them or none.
@@ -329,7 +333,7 @@ defmodule DBus.Signals do
   defp pass(ref, %{signal: %Signal{signature: signature} = signal} = wanted, message) do
     case Message.signature(message) do
       ^signature ->
-        send(wanted.pid, {:dbus_signal, ref, signal.name, Message.args(message)})
+        pass_checked(ref, wanted, message)
 
       other ->
         Logger.warning(
@@ -338,4 +342,38 @@ defmodule DBus.Signals do
         )
     end
   end
+
+  defp pass_checked(ref, %{watch: nil} = wanted, message) do
+    send(wanted.pid, {:dbus_signal, ref, wanted.signal.name, Message.args(message)})
+  end
+
+  # The rule of another subscription may let in the properties of another interface.
+  defp pass_checked(ref, %{watch: contract} = wanted, message) do
+    [interface, values, invalidated] = Message.args(message)
+
+    if interface == contract.__dbus_interface__().name do
+      [_interface, typed, _invalidated] = Message.typed_args(message)
+      {changed, refused} = check_values(contract, values, typed)
+      invalidated = Enum.uniq(refused ++ Enum.filter(invalidated, &declared?(contract, &1)))
+
+      if changed != %{} or invalidated != [],
+        do: send(wanted.pid, {:dbus_properties, ref, changed, invalidated})
+    end
+  end
+
+  # The values of the types of the contract, and the names of the others. These did change: who
+  # asks for the value is told what is wrong with it.
+  defp check_values(contract, values, typed) do
+    {changed, refused} =
+      values
+      |> Map.filter(fn {name, _value} -> declared?(contract, name) end)
+      |> Map.split_with(fn {name, _value} ->
+        {:ok, %Property{dbus_type: type}} = Interface.fetch_property(contract, name)
+        Message.dbus_variant(typed[name], :type) == type
+      end)
+
+    {changed, Map.keys(refused)}
+  end
+
+  defp declared?(contract, name), do: Interface.fetch_property(contract, name) != :error
 end

@@ -83,6 +83,8 @@ defmodule DBus.RemoteObject do
 
   It receives what it asked for, from that service, and nothing else. `subscribe/3` says more.
 
+  `watch/2` does it for the properties: the process receives their new values when they change.
+
   ## File descriptors
 
   The value of an `h` is the file descriptor, in the arguments and in what is returned, also
@@ -343,13 +345,66 @@ defmodule DBus.RemoteObject do
         destination: object.destination,
         path: object.path,
         interface: interface_name(interface),
-        signal: signal
+        signal: signal,
+        watch: nil
       })
     end
   end
 
   @doc """
-  Ends a subscription.
+  Has the calling process told when the properties of a contract change.
+
+      iex> DBus.RemoteObject.watch(hello, Hello.Interface)
+      {:ok, ref}
+
+  It then receives `{:dbus_properties, ref, changed, invalidated}`:
+
+    * `changed` is a map of the names and the new values: `%{"Greeting" => "Hey"}`;
+    * `invalidated` is the list of the names that changed, and whose value is to be asked for with
+      `get/3`. The service says so for some of its properties. A value of another type than the
+      contract is there too, and `get/3` then says `{:bad_reply, signature}`.
+
+  A property that the contract does not have is left out, as that of a newer service, and those of
+  the other interfaces of the object are not received.
+
+  **The present values are not given. Watch first, then read** with `get_all/2`: in the other
+  order, a change in between is lost.
+
+      def init(hello) do
+        {:ok, ref} = DBus.RemoteObject.watch(hello, Hello.Interface)
+        {:ok, values} = DBus.RemoteObject.get_all(hello, Hello.Interface)
+        {:ok, %{ref: ref, values: values}}
+      end
+
+      def handle_info({:dbus_properties, ref, changed, _invalidated}, %{ref: ref} = state) do
+        {:noreply, %{state | values: Map.merge(state.values, changed)}}
+      end
+
+  A service says what it wants to of its properties. One that the contract has with
+  `emits_changed: false` changes without a word.
+
+  The rest is as for `subscribe/3`: `unsubscribe/2` ends it, the connection that is lost ends it
+  with `:DOWN`, and the errors are the same, but for `{:unknown_signal, name}`.
+  """
+  @spec watch(t(), interface :: module()) :: {:ok, reference()} | {:error, subscribe_error()}
+  def watch(%__MODULE__{} = object, interface) do
+    {:ok, signal} = Interface.fetch_signal(Properties, "PropertiesChanged")
+
+    with :ok <- check_destination(object.destination) do
+      object
+      |> connection()
+      |> Signals.subscribe(%{
+        destination: object.destination,
+        path: object.path,
+        interface: interface_name(Properties),
+        signal: signal,
+        watch: interface
+      })
+    end
+  end
+
+  @doc """
+  Ends a subscription, that of `subscribe/3` or of `watch/2`.
 
   It is called by the process that subscribed, with the object that it subscribed to. Once it
   returns, no message of this subscription is in the mailbox, and none will come.

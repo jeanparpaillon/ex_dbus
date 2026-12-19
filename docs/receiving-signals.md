@@ -3,8 +3,8 @@
 **Feature:** [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9),
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repository:** ex_dbus, and one task of erlang-dbus (§3.7)
-**State:** agreed on 2026-12-19. §8 has the decisions. `subscribe/3` and `unsubscribe/2` are built
-(11.11)
+**State:** agreed on 2026-12-19. §8 has the decisions. The functions of §3.1 are built
+(11.11 and 11.12)
 Baseline: ex_dbus `next` at `06bb5e4`, which pins erlang-dbus at `cefba60`
 
 This is the design of F5.2 in [the API design](api-design.md). [Signals](signals.md) is the side of
