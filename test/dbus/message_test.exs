@@ -107,6 +107,17 @@ defmodule DBus.MessageTest do
     end
   end
 
+  test "typed_args/1 says the type of each variant, which args/1 does not" do
+    five = Message.dbus_variant(type: :uint32, value: 5)
+
+    call =
+      Message.method_call(@path, "Frob", signature: "sva{sv}", args: ["a", five, %{"k" => five}])
+
+    assert Message.args(received(call)) == ["a", 5, %{"k" => 5}]
+    assert Message.typed_args(received(call)) == ["a", five, %{"k" => five}]
+    assert Message.typed_args(call) == Message.args(call)
+  end
+
   test "args/1 is a list, whatever the shape of the body" do
     for {signature, args, body} <- [
           {"", [], :undefined},

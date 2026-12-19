@@ -21,9 +21,9 @@ defmodule DBus.Server.Dispatch do
   @unknown_interface "org.freedesktop.DBus.Error.UnknownInterface"
   @unknown_method "org.freedesktop.DBus.Error.UnknownMethod"
   @unknown_property "org.freedesktop.DBus.Error.UnknownProperty"
+  @property_read_only "org.freedesktop.DBus.Error.PropertyReadOnly"
   @access_denied "org.freedesktop.DBus.Error.AccessDenied"
   @invalid_args "org.freedesktop.DBus.Error.InvalidArgs"
-  @not_supported "org.freedesktop.DBus.Error.NotSupported"
 
   # What every object has besides its own interfaces, in the order of its XML. The
   # connection answers `Peer`, whose calls never come here.
@@ -38,14 +38,16 @@ defmodule DBus.Server.Dispatch do
           | {:ambiguous, interfaces :: [String.t()]}
 
   @typedoc """
-  What a call is answered with: the handler, the XML of the object, or the getters of
-  one property or of several, each with the name of its interface.
+  What a call is answered with: the handler, the XML of the object, the getters of one
+  property or of several, each with the name of its interface, or the setter of one,
+  with the bare value.
   """
   @type action() ::
           :ok
           | :introspect
           | {:get, Property.t()}
           | {:get_all, [{interface :: String.t(), Property.t()}]}
+          | {:set, Property.t(), value :: term()}
 
   @doc """
   Looks a call up in the contracts of a server module.
@@ -84,7 +86,8 @@ defmodule DBus.Server.Dispatch do
     end
   end
 
-  # With the interface that `call.interface` is: for a getter, that of the property.
+  # With the interface that `call.interface` is: for a getter or a setter, that of the
+  # property.
   defp action(_module, @introspectable, "Introspect", _message) do
     {:ok, :introspect, @introspectable}
   end
@@ -105,7 +108,18 @@ defmodule DBus.Server.Dispatch do
     end
   end
 
-  defp action(_module, @properties, "Set", _message), do: {:error, :set_not_supported}
+  # The type of the value is in the typed arguments, and nowhere else: the signature of
+  # the message says `v`, and the bare value may be of several types.
+  defp action(module, @properties, "Set", message) do
+    [interface, name, value] = Message.args(message)
+    [_interface, _name, Message.dbus_variant(type: type)] = Message.typed_args(message)
+
+    with {:ok, interface, property} <- fetch_writable(module, interface, name),
+         :ok <- check_type(type, interface, property) do
+      {:ok, {:set, property, value}, interface}
+    end
+  end
+
   defp action(_module, interface, _member, _message), do: {:ok, :ok, interface}
 
   @doc """
@@ -166,15 +180,43 @@ defmodule DBus.Server.Dispatch do
     end
   end
 
-  defp fetch_readable(module, interface, name) do
+  @doc """
+  Finds a property in the contracts of a server module, whatever its access.
+
+  With `""` for the interface, it is the one contract that has the property: with
+  several, none is taken by accident.
+  """
+  @spec lookup_property(module(), interface :: String.t(), name :: String.t()) ::
+          {:ok, interface :: String.t(), Property.t()} | {:error, reason :: tuple()}
+  def lookup_property(module, interface, name) do
     with {:ok, interfaces} <- interfaces_named(module, interface) do
       case search(interfaces, &Interface.fetch_property(&1, name)) do
-        {:ok, interface, %Property{access: :write}} -> {:error, {:write_only, interface, name}}
         {:ok, interface, property} -> {:ok, interface, property}
         {:error, :not_found} -> {:error, {:unknown_property, interface, name}}
         {:error, {:ambiguous, names}} -> {:error, {:ambiguous_property, name, names}}
       end
     end
+  end
+
+  defp fetch_readable(module, interface, name) do
+    case lookup_property(module, interface, name) do
+      {:ok, interface, %Property{access: :write}} -> {:error, {:write_only, interface, name}}
+      result -> result
+    end
+  end
+
+  defp fetch_writable(module, interface, name) do
+    case lookup_property(module, interface, name) do
+      {:ok, interface, %Property{access: :read}} -> {:error, {:read_only, interface, name}}
+      result -> result
+    end
+  end
+
+  # Exactly: an `int32` is refused for a `uint32`, even if the value fits.
+  defp check_type(type, _interface, %Property{dbus_type: type}), do: :ok
+
+  defp check_type(type, interface, property) do
+    {:error, {:invalid_value, type, interface, property}}
   end
 
   # Each property is looked up as `Get` does: `GetAll` has those, and no other.
@@ -211,11 +253,15 @@ defmodule DBus.Server.Dispatch do
   defp check_callbacks(module) do
     properties = Enum.flat_map(module.__dbus_interfaces__(), & &1.__dbus_interface__().properties)
 
-    if Enum.any?(properties, &(&1.access != :write)) and
-         not function_exported?(module, :handle_get, 3) do
-      {:error, {:missing_callback, {module, :handle_get, 3}}}
-    else
-      :ok
+    missing =
+      for {name, arity, other_access} <- [{:handle_get, 3, :write}, {:handle_set, 4, :read}],
+          Enum.any?(properties, &(&1.access != other_access)),
+          not function_exported?(module, name, arity),
+          do: {module, name, arity}
+
+    case missing do
+      [] -> :ok
+      [callback | _] -> {:error, {:missing_callback, callback}}
     end
   end
 
@@ -234,8 +280,8 @@ defmodule DBus.Server.Dispatch do
   end
 
   @doc """
-  Runs what `resolve/3` found for a call: the handler of a server module, or its
-  getters. Returns what to answer.
+  Runs what `resolve/3` found for a call: the handler of a server module, its getters or
+  its setter. Returns what to answer.
 
   An exception is an answer too, with the state as it was before the call. That
   of a `DBus.Error` is the error it stands for. Any other is logged, and the
@@ -277,6 +323,14 @@ defmodule DBus.Server.Dispatch do
       end)
 
     {:reply, [values], state}
+  end
+
+  def run(module, {:set, property, value}, %Call{} = call, state) do
+    rescuing("setter of #{call.interface}.#{property.name}", call, state, fn ->
+      property.name
+      |> module.handle_set(value, call, state)
+      |> check_set_return!(module)
+    end)
   end
 
   defp get(module, property, call, state) do
@@ -336,6 +390,19 @@ defmodule DBus.Server.Dispatch do
 
   defp check_get_return!(other, module) do
     raise "#{inspect(module)}.handle_get/3 must return {:reply, value, state} or " <>
+            "{:error, name, message, state}, got: #{inspect(other)}"
+  end
+
+  # As the result of a method that returns nothing.
+  defp check_set_return!({:ok, state}, _module), do: {:reply, [], state}
+
+  defp check_set_return!({:error, name, text, _state} = error, _module) when is_binary(text) do
+    DBus.Error.check_name!(name)
+    error
+  end
+
+  defp check_set_return!(other, module) do
+    raise "#{inspect(module)}.handle_set/4 must return {:ok, state} or " <>
             "{:error, name, message, state}, got: #{inspect(other)}"
   end
 
@@ -414,8 +481,21 @@ defmodule DBus.Server.Dispatch do
     )
   end
 
-  defp refusal(message, :set_not_supported) do
-    Message.error(message, @not_supported, "Properties cannot be written yet.")
+  defp refusal(message, {:read_only, interface, name}) do
+    Message.error(
+      message,
+      @property_read_only,
+      "Property '#{name}' on interface '#{interface}' cannot be written."
+    )
+  end
+
+  defp refusal(message, {:invalid_value, type, interface, property}) do
+    Message.error(
+      message,
+      @invalid_args,
+      "Invalid value of type '#{Message.write_types([type])}' for property " <>
+        "'#{property.name}' on interface '#{interface}', expecting '#{property.type}'."
+    )
   end
 
   # The text is sd-bus's.

@@ -108,13 +108,38 @@ defmodule DBus.ServerTest do
     property "Key", "s", :write
   end
 
-  # None of them has `handle_get/3`.
+  # It needs no getter.
+  defmodule SetterOnly do
+    use DBus.Server, interfaces: [WriteOnly]
+
+    @impl true
+    def handle_method(_member, _args, _call, state), do: {:reply, [], state}
+
+    @impl true
+    def handle_set("Key", _value, _call, state), do: {:ok, state}
+  end
+
+  # It has the getter, and needs the setter too.
+  defmodule GetterOnly do
+    use DBus.Server, interfaces: [Readable]
+
+    @impl true
+    def init(test), do: {:ok, send(test, :started)}
+
+    @impl true
+    def handle_method(_member, _args, _call, state), do: {:reply, [], state}
+
+    @impl true
+    def handle_get("Title", _call, state), do: {:reply, "", state}
+  end
+
+  # None of them has `handle_get/3` nor `handle_set/4`.
   for {module, contract} <- [
         {Reserved, DBus.Interfaces.Introspectable},
         {ReservedProperties, DBus.Interfaces.Properties},
         {ReservedByName, OwnPeer},
         {NoGetter, Readable},
-        {NoGetterNeeded, WriteOnly}
+        {NoSetter, WriteOnly}
       ] do
     defmodule module do
       use DBus.Server, interfaces: [Probe.Interface, unquote(contract)]
@@ -333,16 +358,23 @@ defmodule DBus.ServerTest do
     refute_received :started
   end
 
-  test "a server does not start without the getter that its contracts need", %{conn: conn} do
+  test "a server does not start without the getter or the setter that its contracts need",
+       %{conn: conn} do
     Process.flag(:trap_exit, true)
 
-    assert Server.start_link(NoGetter, self(), conn: conn, path: @path) ==
-             {:error, {:missing_callback, {NoGetter, :handle_get, 3}}}
+    for {module, name, arity} <- [
+          {NoGetter, :handle_get, 3},
+          {NoSetter, :handle_set, 4},
+          {GetterOnly, :handle_set, 4}
+        ] do
+      assert Server.start_link(module, self(), conn: conn, path: @path) ==
+               {:error, {:missing_callback, {module, name, arity}}}
+    end
 
     refute_received :started
 
-    start_server(NoGetterNeeded, self())
-    assert_received :started
+    # `Heater` of `DBus.PropertiesTest` needs both.
+    assert is_pid(start_server(SetterOnly, []))
   end
 
   test "other messages are for handle_info/2, which can stop the server",

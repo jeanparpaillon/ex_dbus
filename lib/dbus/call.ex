@@ -1,16 +1,16 @@
 defmodule DBus.Call do
   @moduledoc """
-  A method call, as `c:DBus.Server.handle_method/4` and `c:DBus.Server.handle_get/3`
-  get it.
+  A method call, as `c:DBus.Server.handle_method/4`, `c:DBus.Server.handle_get/3` and
+  `c:DBus.Server.handle_set/4` get it.
 
     * `sender` - the unique name of the caller, such as `":1.42"`. The bus writes
       it, so a caller cannot claim another one. It is `nil` only on a connection
       that has no bus;
     * `path` - the object path the call is made to;
     * `interface` - the interface of the method. A call may name none: this is
-      then the one it was resolved to. In `c:DBus.Server.handle_get/3`, it is the
-      interface of the property, and not `org.freedesktop.DBus.Properties`;
-    * `member` - the name of the method: for a property, `"Get"` or `"GetAll"`;
+      then the one it was resolved to. For a property, it is the interface of the
+      property, and not `org.freedesktop.DBus.Properties`;
+    * `member` - the name of the method: for a property, `"Get"`, `"GetAll"` or `"Set"`;
     * `message` - the call as it was delivered, to read with `DBus.Message`.
   """
   alias DBus.Interface.Method

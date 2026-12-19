@@ -190,6 +190,16 @@ defmodule DBus.Message do
   defdelegate args(message), to: :dbus_message, as: :get_args
 
   @doc """
+  The arguments of a message, as `args/1` gives them, with the type of each variant.
+
+  A received variant is its bare value in `args/1`: an `int32` 5 and a `uint32` 5 are
+  both `5`. Here each one, at any depth, is the `dbus_variant` record that a builder
+  takes. The arguments are decoded a second time for it.
+  """
+  @spec typed_args(t()) :: [term()]
+  defdelegate typed_args(message), to: :dbus_message, as: :get_typed_args
+
+  @doc """
   The body of a message, as erlang-dbus holds it.
 
   For a received message it is `:undefined` without argument, the bare value for
@@ -337,7 +347,10 @@ defmodule DBus.Message do
     variant: "v"
   }
 
-  defp write_types(types), do: Enum.map_join(types, &write_type/1)
+  @doc false
+  # The signature of a list of types, as D-Bus writes it.
+  @spec write_types([dbus_type()]) :: String.t()
+  def write_types(types), do: Enum.map_join(types, &write_type/1)
 
   defp write_type({:array, type}), do: "a" <> write_type(type)
   defp write_type({:struct, types}), do: "(" <> write_types(types) <> ")"

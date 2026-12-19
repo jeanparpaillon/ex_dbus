@@ -95,6 +95,13 @@ defmodule DBus.ServerDispatchTest do
     property "Mixed", "s", :read
   end
 
+  defmodule Again do
+    use DBus.Interface, name: "org.example.exdbus.Again"
+
+    property "Count", "u", :readwrite
+    property "Any", "v", :readwrite
+  end
+
   defmodule Radio do
     use DBus.Interface, name: "org.example.exdbus.Radio"
 
@@ -105,10 +112,10 @@ defmodule DBus.ServerDispatchTest do
     method "Get"
   end
 
-  # Each getter answers with its rank, the interface and the member of its call, unless
-  # the state says what it does instead.
+  # Each getter answers with its rank, the interface and the member of its call, and the
+  # setter keeps what it was given, unless the state says what they do instead.
   defmodule Device do
-    use DBus.Server, interfaces: [Player, Radio, Other]
+    use DBus.Server, interfaces: [Player, Radio, Other, Again]
 
     @impl true
     def handle_method(member, args, _call, state), do: {:reply, [member, args], state}
@@ -124,13 +131,27 @@ defmodule DBus.ServerDispatchTest do
         {:raise, exception} -> raise exception
       end
     end
+
+    @impl true
+    def handle_set(name, value, call, state) do
+      state = %{state | count: state.count + 1}
+
+      case state.does[name] do
+        nil -> {:ok, Map.put(state, :set, {name, value, call.interface, call.member})}
+        {:error, name, text} -> {:error, name, text, state}
+        {:return, term} -> term
+        {:raise, exception} -> raise exception
+      end
+    end
   end
 
   @introspectable "org.freedesktop.DBus.Introspectable"
   @properties "org.freedesktop.DBus.Properties"
   @player "org.example.exdbus.Player"
   @radio "org.example.exdbus.Radio"
+  @again "org.example.exdbus.Again"
   @unknown_property "org.freedesktop.DBus.Error.UnknownProperty"
+  @property_read_only "org.freedesktop.DBus.Error.PropertyReadOnly"
   @access_denied "org.freedesktop.DBus.Error.AccessDenied"
   @shapes "org.example.exdbus.Shapes"
   @other "org.example.exdbus.Other"
@@ -378,8 +399,10 @@ defmodule DBus.ServerDispatchTest do
                 %{
                   "Title" => {1, @player, "GetAll"},
                   "Volume" => {2, @player, "GetAll"},
-                  "Station" => {3, @radio, "GetAll"}
-                }, 3}
+                  "Station" => {3, @radio, "GetAll"},
+                  "Count" => {4, @again, "GetAll"},
+                  "Any" => {5, @again, "GetAll"}
+                }, 5}
     end
 
     test "UnknownInterface for any other" do
@@ -447,11 +470,136 @@ defmodule DBus.ServerDispatchTest do
         assert {_action, _call, [11]} = Dispatch.resolve(Device, nil, received("Get", opts))
       end
     end
+  end
 
-    test "cannot write" do
-      assert {:error, "org.freedesktop.DBus.Error.NotSupported", _text, _state} =
-               Testing.call(Device, device(), "Set", [@player, "Volume", 0.5])
+  describe "Set gives the setter" do
+    test "the value, with a call that names the interface of the property" do
+      assert set("Volume", 0.5, interface: @player) ==
+               {:ok, {"Volume", 0.5, @player, "Set"}}
+
+      assert set("Key", "secret", interface: @player) ==
+               {:ok, {"Key", "secret", @player, "Set"}}
     end
+
+    test "that of the one interface that has the property, when the call names none" do
+      assert set("Key", "secret", []) == {:ok, {"Key", "secret", @player, "Set"}}
+    end
+
+    test "the bare value of a variant, whose type is in the typed arguments" do
+      value = Message.dbus_variant(type: :int16, value: 3)
+      assert set("Any", value, []) == {:ok, {"Any", 3, @again, "Set"}}
+
+      typed = Message.dbus_variant(type: :variant, value: value)
+      opts = [interface: @properties, signature: "ssv", args: ["", "Any", typed]]
+      {{:set, _property, 3}, call, []} = Dispatch.resolve(Device, nil, received("Set", opts))
+      assert Message.typed_args(call.message) == ["", "Any", typed]
+    end
+
+    test "and answers with nothing" do
+      args = [@player, "Volume", Message.dbus_variant(type: :double, value: 0.5)]
+      assert {:reply, [], %{count: 1}} = Testing.call(Device, device(), "Set", args)
+    end
+  end
+
+  describe "Set is refused, and the state is as it was:" do
+    test "InvalidArgs for other arguments than two strings and a variant" do
+      for {signature, args} <- [{"ss", [@player, "Key"]}, {"sss", [@player, "Key", "a"]}] do
+        opts = [interface: @properties, signature: signature]
+        state = device()
+
+        assert Testing.call(Device, state, "Set", args, opts) ==
+                 {:error, @invalid_args,
+                  "Invalid arguments '#{signature}' to call #{@properties}.Set(), " <>
+                    "expecting 'ssv'.", state}
+      end
+    end
+
+    test "UnknownInterface for one that the object does not have" do
+      assert set("Volume", 0.5, interface: "org.example.exdbus.Nope") ==
+               {:error, @unknown_interface, "Unknown interface 'org.example.exdbus.Nope'.", 0}
+    end
+
+    test "UnknownProperty for one that the interface does not have" do
+      assert set("Station", "a", interface: @player) ==
+               {:error, @unknown_property,
+                "Unknown property 'Station' on interface '#{@player}'.", 0}
+
+      assert set("Nope", "a", []) == {:error, @unknown_property, "Unknown property 'Nope'.", 0}
+    end
+
+    test "UnknownProperty for a standard interface" do
+      for interface <- [@introspectable, @properties, "org.freedesktop.DBus.Peer"] do
+        assert {:error, @unknown_property, _text, 0} = set("Volume", 0.5, interface: interface)
+      end
+    end
+
+    # Only one of the two `Mixed` can be written: it is not for the library to pick.
+    test "UnknownProperty, when the call names no interface and several have it" do
+      assert {:error, @unknown_property, text, 0} = set("Mixed", "a", [])
+      assert text =~ "must name one"
+      assert text =~ "'#{@player}', '#{@radio}'"
+    end
+
+    test "PropertyReadOnly for one that can only be read, whatever the value" do
+      for {value, signature} <- [{"a", "s"}, {3, "i"}] do
+        assert set("Title", value, interface: @player, signature: signature) ==
+                 {:error, @property_read_only,
+                  "Property 'Title' on interface '#{@player}' cannot be written.", 0}
+      end
+    end
+
+    test "InvalidArgs for a value of another type, even if it fits" do
+      for {name, interface, value, signature, expected} <- [
+            {"Count", @again, 5, "i", "u"},
+            {"Key", @player, "/a", "o", "s"},
+            {"Key", @player, ["a"], "as", "s"},
+            {"Any", @again, "a", "s", "v"}
+          ] do
+        assert set(name, value, interface: interface, signature: signature) ==
+                 {:error, @invalid_args,
+                  "Invalid value of type '#{signature}' for property '#{name}' on interface " <>
+                    "'#{interface}', expecting '#{expected}'.", 0}
+      end
+
+      assert {:ok, _} = set("Count", 5, signature: "u")
+    end
+  end
+
+  describe "what a setter does is" do
+    test "the error it raises, with the state before the call" do
+      raised = {:raise, TooLong.exception(message: "One name")}
+
+      assert set("Key", "a", [], %{"Key" => raised}) ==
+               {:error, "org.example.Error.TooLong", "One name", 0}
+    end
+
+    test "the error it returns, with the state it returns" do
+      busy = {:error, "org.example.Error.Busy", "Come back"}
+      assert set("Key", "a", [], %{"Key" => busy}) == Tuple.insert_at(busy, 3, 1)
+    end
+
+    test "Failed for any other exception, or for another result" do
+      for {does, logged} <- [
+            {{:raise, RuntimeError.exception("the password is hunter2")}, "hunter2"},
+            {{:return, {:noreply, 1}}, "handle_set/4 must return {:ok, state}"},
+            {{:return, {:reply, [], 1}}, "handle_set/4 must return {:ok, state}"},
+            {{:error, "too long", "text"}, "a D-Bus error needs a name"}
+          ] do
+        log =
+          capture_log(fn ->
+            assert set("Key", "a", [], %{"Key" => does}) ==
+                     {:error, @failed, "The method call failed.", 0}
+          end)
+
+        assert log =~ "The setter of #{@player}.Key on / raised"
+        assert log =~ logged
+      end
+    end
+  end
+
+  test "DBus.Server.Testing.set/5 refuses a value that no caller could send" do
+    assert_raise ArgumentError, fn -> set("Key", 3, []) end
+    assert_raise ArgumentError, ~r/one complete type/, fn -> set("Key", "a", signature: "ss") end
   end
 
   test "the arguments are a list, one element per argument" do
@@ -629,6 +777,14 @@ defmodule DBus.ServerDispatchTest do
   # With the count for the state.
   defp get(name, opts, does \\ %{}) do
     count(Testing.get(Device, device(does), name, opts))
+  end
+
+  # With what the setter was given for the state.
+  defp set(name, value, opts, does \\ %{}) do
+    case Testing.set(Device, device(does), name, value, opts) do
+      {:ok, state} -> {:ok, state.set}
+      error -> count(error)
+    end
   end
 
   defp get_all(opts, does \\ %{}), do: count(Testing.get_all(Device, device(does), opts))

@@ -50,23 +50,34 @@ defmodule DBus.Server do
   ## Properties
 
   A client reads the properties of the contracts one at a time (`Get`), or all those
-  of an interface (`GetAll`). `c:handle_get/3` gives the value of each:
+  of an interface (`GetAll`), and writes them one at a time (`Set`). `c:handle_get/3`
+  gives the value of each, and `c:handle_set/4` takes a new one:
 
       @impl true
       def handle_get("Greeting", _call, state), do: {:reply, state.greeting, state}
 
-  A server whose contracts have a property that can be read does not start without
-  this callback. It sees only a property that exists and can be read. The library
-  answers the rest: `UnknownInterface`, `UnknownProperty`, and `AccessDenied` for a
-  property that is `:write`.
+      @impl true
+      def handle_set("Greeting", value, _call, state), do: {:ok, %{state | greeting: value}}
+
+  A server does not start without `c:handle_get/3` if its contracts have a property
+  that can be read, nor without `c:handle_set/4` if they have one that can be written.
+
+  These callbacks see only a property that exists and has the access, and a value of
+  its type. The library answers the rest:
+
+    * `UnknownInterface`, or `UnknownProperty`;
+    * `AccessDenied` to read a property that is `:write`;
+    * `PropertyReadOnly` to write one that is `:read`;
+    * `InvalidArgs` for a value of another type. The types are compared exactly: an
+      `int32` is refused for a `"u"`, even if the value fits.
 
   `GetAll` has what `Get` would answer, and leaves the rest out without a word to the
   caller: a `:write` property; one whose getter returns an error or raises; and, when
   the caller names no interface, a name that several contracts have. A getter that
   raises is logged here too.
 
-  Writing is not there yet: `Set` is answered
-  `org.freedesktop.DBus.Error.NotSupported`.
+  Nothing tells the clients that a value has changed yet, whatever the `emits_changed:`
+  of the contract.
 
   ## Errors
 
@@ -156,7 +167,22 @@ defmodule DBus.Server do
               {:reply, value :: term(), state()}
               | {:error, name :: String.t(), message :: String.t(), state()}
 
-  @optional_callbacks handle_get: 3
+  @doc """
+  Takes a new value for a property of the contracts, for `Set`.
+
+  The value is bare, and of the type of the contract. For a property of type `"v"`, the
+  type of what is inside is in `DBus.Message.typed_args/1` of `call.message`.
+  `call.interface` is the interface of the property, and `call.member` is `"Set"`.
+
+  `{:ok, state}` tells the caller that it is done. It answers at once, as
+  `c:handle_get/3` does, and an error is as that of `c:handle_method/4`: raising leaves
+  the state as it was.
+  """
+  @callback handle_set(property :: String.t(), value :: term(), Call.t(), state()) ::
+              {:ok, state()}
+              | {:error, name :: String.t(), message :: String.t(), state()}
+
+  @optional_callbacks handle_get: 3, handle_set: 4
 
   @doc """
   Handles any other message the process receives. By default, it is ignored.
@@ -196,8 +222,9 @@ defmodule DBus.Server do
   reason of `c:init/1`, or with that of the export: `{:already_exported, pid}` for
   a path that another process serves, `{:invalid_path, path}`. It is
   `{:reserved_interface, name}` for a contract named like an interface that the
-  library answers, and `{:missing_callback, {module, :handle_get, 3}}` for one with a
-  property that the module has no callback to read.
+  library answers, and `{:missing_callback, {module, :handle_get, 3}}`, or
+  `{module, :handle_set, 4}`, for one with a property that the module has no callback
+  to read or to write.
   """
   @spec start_link(module(), args :: term(), [option()]) :: GenServer.on_start()
   def start_link(module, args, opts) do

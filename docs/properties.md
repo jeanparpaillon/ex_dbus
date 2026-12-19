@@ -4,9 +4,8 @@
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repositories:** ex_dbus, and one task in erlang-dbus
 ([plan](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/plans/properties.md))
-**State:** agreed on 2026-12-19. Tasks 8.11 and 8.12 of §9 are implemented: all of §3 but
-for `Set`, `handle_set/4` and `Testing.set/5`. Baseline: ex_dbus `next` at `869a69f`,
-erlang-dbus `next` at `6dd85b1`
+**State:** agreed on 2026-12-19. Tasks 8.11 to 8.13 of §9 are implemented: all of §3.
+Baseline: ex_dbus `next` at `869a69f`, erlang-dbus `next` at `6dd85b1`
 
 This is the design of F1.4, of the properties of F1.1 and F2.1, and of the
 `Properties` half of F3.2 in [the API design](api-design.md). It builds on
@@ -161,7 +160,8 @@ type that is not one complete type, a name declared twice):
   which is meant, as it does for a method. `call.member` is `Get`, `Set` or `GetAll`,
   and `call.sender` is who asks, for an access that depends on it.
 - The value of `handle_get/3` is the bare value. The library wraps it in a variant of
-  the declared type. That of `handle_set/4` is bare too, and already of that type.
+  the declared type. That of `handle_set/4` is bare too, and already of that type. What a
+  property of type `v` is given has its own type in `DBus.Message.typed_args/1`.
 - An exception is what it is in `handle_method/4`: a `DBus.Error` is the reply, any
   other is logged and answered `Failed`, and the state is that of before the call.
 - **There is no `{:noreply, state}`.** `GetAll` joins the values of several getters in
@@ -190,7 +190,7 @@ The checks, in this order. The first that fails is the reply, and no handler run
 
 - **The types are compared exactly.** An `int32` is refused for a `u`, even if the
   value fits, as in sd-bus, GDBus, dbus-fast and rebus. The type comes from
-  `dbus_message:get_typed_args/1`, which erlang-dbus has to add
+  `dbus_message:get_typed_args/1`, which erlang-dbus adds for it
   ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md),
   §2.8). A property of type `v` takes a variant in the variant, as D-Bus has it.
 - **With no interface named, nothing is picked by accident**, as for a method. The

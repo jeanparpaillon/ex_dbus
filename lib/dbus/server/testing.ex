@@ -33,8 +33,8 @@ defmodule DBus.Server.Testing do
   `org.freedesktop.DBus.Error.Failed` then, and the exception is in the log.
 
   `"Introspect"` is answered as a server does, for an object that has none below it.
-  So are the methods of `org.freedesktop.DBus.Properties`, for which `get/4` and
-  `get_all/3` are shorter.
+  So are the methods of `org.freedesktop.DBus.Properties`, for which `get/4`,
+  `get_all/3` and `set/5` are shorter.
 
   After `{:noreply, state}`, `DBus.Server.reply/2` has no connection to answer on,
   and returns an error.
@@ -124,6 +124,58 @@ defmodule DBus.Server.Testing do
   def get_all(module, state, opts \\ []) do
     with {:reply, [values], state} <- call_properties(module, state, "GetAll", [], opts) do
       {:reply, Map.new(values, fn {name, variant} -> {name, bare(variant)} end), state}
+    end
+  end
+
+  @doc """
+  Writes a property of a server module, as `Set` does.
+
+      assert {:ok, %{greeting: "Hey"}} =
+               DBus.Server.Testing.set(Hello.Server, %{greeting: "Hi"}, "Greeting", "Hey")
+
+  The result is what the setter returned, or the error that the caller gets, as for
+  `call/5`.
+
+  The options are those of `get/4`, and `:signature`, the type of the value. It is that
+  of the contract by default. Another one is how to see a value refused:
+
+      assert {:error, "org.freedesktop.DBus.Error.InvalidArgs", _text, _state} =
+               DBus.Server.Testing.set(Hello.Server, state, "Greeting", 3, signature: "i")
+
+  A value that does not fit the signature raises `ArgumentError`, and so does a
+  signature that is not one complete type.
+  """
+  @spec set(module(), state, property :: String.t(), value :: term(), [option()]) ::
+          {:ok, state}
+          | {:error, name :: String.t(), text :: String.t(), state}
+        when state: term()
+  def set(module, state, property, value, opts \\ []) do
+    {signature, opts} = Keyword.pop(opts, :signature)
+    variant = typed_value(module, property, value, signature, opts[:interface] || "")
+
+    with {:reply, [], state} <-
+           call_properties(module, state, "Set", [property, variant], opts) do
+      {:ok, state}
+    end
+  end
+
+  # As `typed_args/4`: a property that is not found has no type to give to its value, and
+  # is refused before it is looked at.
+  defp typed_value(module, property, value, nil, interface) do
+    case Dispatch.lookup_property(module, interface, property) do
+      {:ok, _interface, found} -> Message.dbus_variant(type: found.dbus_type, value: value)
+      {:error, _reason} -> Message.dbus_variant(type: :string, value: "")
+    end
+  end
+
+  defp typed_value(_module, property, value, signature, _interface) do
+    case Message.parse_signature!(signature) do
+      [type] ->
+        Message.dbus_variant(type: type, value: value)
+
+      _types ->
+        raise ArgumentError,
+              "the value of #{property} has one complete type, got: #{inspect(signature)}"
     end
   end
 
