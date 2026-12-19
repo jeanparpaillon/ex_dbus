@@ -7,6 +7,7 @@ defmodule DBus.ServerDispatchTest do
   alias DBus.Call
   alias DBus.Error.AccessDenied
   alias DBus.Message
+  alias DBus.Server
   alias DBus.Server.Dispatch
   alias DBus.Server.Testing
 
@@ -143,6 +144,30 @@ defmodule DBus.ServerDispatchTest do
         {:raise, exception} -> raise exception
       end
     end
+  end
+
+  defmodule Mover do
+    use DBus.Interface, name: "org.example.exdbus.Mover"
+
+    signal "Stopped"
+
+    signal "Moved" do
+      arg "to", "(ii)"
+      arg "options", "a{sv}"
+    end
+
+    method "Run"
+  end
+
+  # It runs the function that is its state, and answers with the result.
+  defmodule Runner do
+    use DBus.Server, interfaces: [Mover, Other]
+
+    @impl true
+    def handle_method("Run", [], call, fun), do: {:reply, [fun.(call)], fun}
+
+    @impl true
+    def handle_info(msg, fun), do: {:noreply, fun.(msg)}
   end
 
   @introspectable "org.freedesktop.DBus.Introspectable"
@@ -766,10 +791,96 @@ defmodule DBus.ServerDispatchTest do
     end
   end
 
+  describe "DBus.Server.emit sends" do
+    test "a signal of the contract, in its types" do
+      assert emit([Mover, "Stopped", []]) == :ok
+      assert_received {:dbus_signal, Mover, "Stopped", []}
+
+      options = %{"speed" => Message.dbus_variant(type: :double, value: 0.5)}
+      assert emit([Mover, "Moved", [{1, -2}, options]]) == :ok
+      assert_received {:dbus_signal, Mover, "Moved", [{1, -2}, %{"speed" => 0.5}]}
+    end
+
+    test "to one connection, when it is given a destination" do
+      for name <- [":1.42", "org.example.a-b"] do
+        assert emit([Mover, "Stopped", [], [destination: name]]) == :ok
+        assert_received {:dbus_signal, Mover, "Stopped", [], ^name}
+      end
+    end
+
+    test "from handle_info/2 too" do
+      emit = fn :go -> Server.emit(Mover, "Stopped", []) end
+      assert Testing.info(Runner, emit, :go) == {:noreply, :ok}
+      assert_received {:dbus_signal, Mover, "Stopped", []}
+    end
+  end
+
+  describe "DBus.Server.emit sends nothing, and says why:" do
+    test "an interface that the server does not have" do
+      for interface <- [Shapes, DBus.Interfaces.Properties, Other.Nope] do
+        assert emit([interface, "Stopped", []]) == {:error, {:unknown_interface, interface}}
+      end
+    end
+
+    test "a signal that the interface does not have" do
+      for {interface, name} <- [{Mover, "Run"}, {Mover, "stopped"}, {Other, "Stopped"}] do
+        assert emit([interface, name, []]) == {:error, {:unknown_signal, name}}
+      end
+    end
+
+    test "arguments that do not fit the contract" do
+      for args <- [[], [{1, 2}], [{1, "b"}, %{}], [{1, 2}, %{}, 3]] do
+        assert emit([Mover, "Moved", args]) ==
+                 {:error,
+                  {:marshal,
+                   {:invalid_parameters,
+                    [{:struct, [:int32, :int32]}, {:dict, :string, :variant}]}}}
+      end
+
+      assert {:error, {:marshal, _reason}} = emit([Mover, "Stopped", ["a"]])
+    end
+
+    # `nil` above all: the signal would go to everybody.
+    test "a destination that is not the name of a connection" do
+      for name <- [nil, "", "Hello", "two words.a", "org.1st", ":1", "org..a", :"org.example.A"] do
+        assert emit([Mover, "Stopped", [], [destination: name]]) ==
+                 {:error, {:invalid_destination, name}}
+      end
+    end
+
+    test "a process that serves nothing" do
+      assert Server.emit(Mover, "Stopped", []) == {:error, :not_serving}
+
+      in_a_task = fn _call ->
+        Task.await(Task.async(fn -> Server.emit(Mover, "Stopped", []) end))
+      end
+
+      assert {:reply, [{:error, :not_serving}], _state} =
+               Testing.call(Runner, in_a_task, "Run", [])
+
+      # Nor does this one, once the handler has returned.
+      assert Server.emit(Mover, "Stopped", []) == {:error, :not_serving}
+    end
+
+    test "and the test process gets nothing" do
+      emit([Mover, "Moved", []])
+      emit([Mover, "Stopped", []])
+      assert {:messages, [{:dbus_signal, Mover, "Stopped", []}]} = Process.info(self(), :messages)
+    end
+  end
+
   test "use DBus.Server without contracts does not compile" do
     assert_raise ArgumentError, ~r/interfaces:/, fn ->
       Code.compile_string("defmodule DBus.ServerDispatchTest.None do\nuse DBus.Server\nend")
     end
+  end
+
+  # What `emit` returns in a handler.
+  defp emit(args) do
+    {:reply, [result], _state} =
+      Testing.call(Runner, fn _call -> apply(Server, :emit, args) end, "Run", [])
+
+    result
   end
 
   defp device(does \\ %{}), do: %{count: 0, does: does}

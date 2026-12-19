@@ -15,6 +15,8 @@ defmodule DBus.Message do
       DBus.Message.method_return(call, "s", ["Hello Ada"])
       DBus.Message.error(call, "org.example.Hello.Error.TooLong", "One name at a time")
 
+  A signal answers nothing: `signal/4` builds it from the object that emits it.
+
   The connection gives a message its serial when it sends it
   (`DBus.Connection.send/2`, `DBus.Connection.reply/3`). It is there too that
   arguments which do not fit their signature are refused, with
@@ -89,6 +91,11 @@ defmodule DBus.Message do
           | {:args, [term()]}
           | {:no_reply_expected, boolean()}
           | {:no_auto_start, boolean()}
+
+  @type signal_option() ::
+          {:destination, String.t() | nil}
+          | {:signature, signature()}
+          | {:args, [term()]}
 
   # "Header Fields" of the specification. They are macros in `dbus.hrl`, which
   # Elixir cannot read.
@@ -165,6 +172,34 @@ defmodule DBus.Message do
   """
   @spec error(call :: t(), name :: String.t(), text :: String.t()) :: t()
   defdelegate error(call, name, text), to: :dbus_error, as: :build
+
+  @doc """
+  Builds a signal, which the object at `path` emits.
+
+  `DBus.Server.emit/3` builds and sends those of a contract.
+
+  Options:
+
+    * `:destination` - the one connection that gets the signal. Without it, the signal
+      is a broadcast: the bus gives it to every connection that has a match rule for it
+      (`DBus.Bus.add_match/2`);
+    * `:signature` - the types of the arguments, `""` by default;
+    * `:args` - the list of the arguments, `[]` by default.
+
+  An unknown option, or a signature that does not parse, raises `ArgumentError`.
+  """
+  @spec signal(
+          path :: String.t(),
+          interface :: String.t(),
+          member :: String.t(),
+          [signal_option()]
+        ) :: t()
+  def signal(path, interface, member, opts \\ []) do
+    opts = Keyword.validate!(opts, [:destination, signature: "", args: []])
+    body = {parse_signature!(opts[:signature]), opts[:args]}
+    destination = if name = opts[:destination], do: [destination: name], else: []
+    :dbus_signal.build(path, interface, member, body, destination)
+  end
 
   ###
   ### Readers

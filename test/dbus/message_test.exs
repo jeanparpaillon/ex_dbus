@@ -69,6 +69,38 @@ defmodule DBus.MessageTest do
     end
   end
 
+  describe "signal/4" do
+    test "reads back, built and received" do
+      signal = Message.signal(@path, @interface, "Moved", signature: "su", args: ["a", 3])
+
+      for message <- [signal, received(signal)] do
+        assert Message.type(message) == :signal
+        assert Message.path(message) == @path
+        assert Message.interface(message) == @interface
+        assert Message.member(message) == "Moved"
+        assert Message.destination(message) == nil
+        assert Message.signature(message) == "su"
+        assert Message.args(message) == ["a", 3]
+      end
+    end
+
+    test "is for one connection, when it has a destination" do
+      signal = received(Message.signal(@path, @interface, "Moved", destination: @destination))
+      assert Message.destination(signal) == @destination
+      assert Message.args(signal) == []
+
+      for opts <- [[], [destination: nil]] do
+        assert Message.destination(Message.signal(@path, @interface, "Moved", opts)) == nil
+      end
+    end
+
+    test "refuses an option it does not know" do
+      assert_raise ArgumentError, fn ->
+        Message.signal(@path, @interface, "Moved", interface: "x")
+      end
+    end
+  end
+
   describe "method_return/3" do
     test "reads back, addressed to the caller" do
       return = Message.method_return(received_call(7), "sa{sv}", ["a", %{}])

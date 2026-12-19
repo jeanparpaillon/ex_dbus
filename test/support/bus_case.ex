@@ -94,17 +94,20 @@ defmodule DBus.BusCase do
     {given, other_end}
   end
 
+  @doc """
+  Starts another program on the bus, as `client` is one.
+  """
   # The address is resolved here and not by `DBus`, which has one connection per
   # address. `:dbus_bus` says `Hello`, without which the bus routes nothing.
-  defp start_client do
+  def start_client(name \\ :client) do
     {:ok, addresses} =
       "DBUS_SESSION_BUS_ADDRESS" |> System.fetch_env!() |> :dbus_address.parse()
 
-    conn = start_supervised!({DBus.Connection, [addresses]}, id: :client_conn)
+    conn = start_supervised!({DBus.Connection, [addresses]}, id: {name, :conn})
 
     bus =
       start_supervised!(%{
-        id: :client_bus,
+        id: {name, :bus},
         start: {DBus.Proxy, :start_link, [:dbus_bus, [], conn, []]}
       })
 

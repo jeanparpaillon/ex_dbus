@@ -57,6 +57,8 @@ defmodule DBus.Interface do
   A type with an `h` does not compile either: a server has no way to give a file
   descriptor.
 
+  `DBus.Server.emit/3` sends a signal.
+
   ## Properties
 
   The access of a property is `:read`, `:write` or `:readwrite`. `emits_changed:`

@@ -8,6 +8,7 @@ defmodule DBus.Server.Dispatch do
   alias DBus.Interface
   alias DBus.Interface.Method
   alias DBus.Interface.Property
+  alias DBus.Interface.Signal
   alias DBus.Interfaces.Introspectable
   alias DBus.Interfaces.Peer
   alias DBus.Interfaces.Properties
@@ -147,6 +148,27 @@ defmodule DBus.Server.Dispatch do
   end
 
   defp fetch_method(interface, member), do: Interface.fetch_method(interface, member)
+
+  @doc """
+  Finds a signal in a contract of a server module, which is named by its module.
+  """
+  @spec fetch_signal(module(), interface :: module(), name :: String.t()) ::
+          {:ok, Signal.t()}
+          | {:error, {:unknown_interface, module()} | {:unknown_signal, String.t()}}
+  def fetch_signal(module, interface, name) do
+    with :ok <- check_declared(module, interface) do
+      case Interface.fetch_signal(interface, name) do
+        {:ok, signal} -> {:ok, signal}
+        :error -> {:error, {:unknown_signal, name}}
+      end
+    end
+  end
+
+  defp check_declared(module, interface) do
+    if interface in module.__dbus_interfaces__(),
+      do: :ok,
+      else: {:error, {:unknown_interface, interface}}
+  end
 
   # Finds the one interface that has a member, be it a method or a property.
   defp search(interfaces, fetch) do

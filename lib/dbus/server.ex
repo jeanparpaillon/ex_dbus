@@ -79,6 +79,20 @@ defmodule DBus.Server do
   Nothing tells the clients that a value has changed yet, whatever the `emits_changed:`
   of the contract.
 
+  ## Signals
+
+  A callback tells the clients that something happened with `emit/3`, which sends a
+  signal of the contracts from the path of the object:
+
+      def handle_method("SayHello", [name], _call, state) do
+        :ok = DBus.Server.emit(Hello.Interface, "Greeted", [name])
+        {:reply, ["\#{state.greeting} \#{name}"], state}
+      end
+
+  Only the process of the object emits. Another one, such as a task that a handler
+  started, sends it a message, and `c:handle_info/2` emits. So does what happens in the
+  application and that no client asked for.
+
   ## Errors
 
   A handler refuses a call with `{:error, name, message, state}`, or by raising a
@@ -125,11 +139,14 @@ defmodule DBus.Server do
   alias DBus.Connection
   alias DBus.Message
   alias DBus.Server.Dispatch
+  alias DBus.Server.Emitter
   alias DBus.Server.Reply
 
   @type state() :: term()
 
   @type option() :: {:conn, Connection.connection()} | {:path, String.t()}
+
+  @type emit_option() :: {:destination, String.t()}
 
   @doc """
   Gives the object its first state, before any call can reach it.
@@ -264,6 +281,44 @@ defmodule DBus.Server do
     end
   end
 
+  @doc """
+  Emits a signal of the contracts, from the path of the object.
+
+  It is called from a callback of the server, but for `c:init/1`: no client can know the
+  object yet. `interface` is the module of the contract, and `args` has one element per
+  argument of the signal.
+
+      DBus.Server.emit(Hello.Interface, "Greeted", ["Ada"])
+
+  The signal is a broadcast: the bus gives it to every client that has a match rule for
+  it. With `destination:`, it goes to that connection alone, which needs no rule. The
+  caller of a method is `call.sender`:
+
+      DBus.Server.emit(Hello.Interface, "Greeted", ["Ada"], destination: call.sender)
+
+  It is sent at once, before the reply of the handler that emits it, and also if that
+  handler raises afterwards.
+
+  `{:error, reason}` says that nothing was sent:
+
+    * `{:unknown_interface, module}` for one that is not in the `interfaces:` of the
+      server, and `{:unknown_signal, name}` for a signal that the contract does not have;
+    * `{:marshal, reason}` for arguments that do not fit the contract;
+    * `{:invalid_destination, name}` for a destination that is not the name of a
+      connection, `nil` included;
+    * `:not_serving` in another process than that of a server, or in `c:init/1`;
+    * any other reason when the connection has ended. The server is about to stop.
+
+  A handler that does not look at the result loses the signal without a word. `:ok =`
+  before the call makes a mistake visible: the caller gets `Failed`, and the log says
+  why.
+  """
+  @spec emit(interface :: module(), signal :: String.t(), args :: [term()], [emit_option()]) ::
+          :ok | {:error, reason :: term()}
+  def emit(interface, signal, args, opts \\ []) when is_list(args) do
+    Emitter.emit(interface, signal, args, Keyword.validate!(opts, [:destination]))
+  end
+
   defp answer(call, reply) do
     case Reply.try_send(call.conn, call.message, reply) do
       {:exit, reason} -> {:error, reason}
@@ -278,6 +333,7 @@ defmodule DBus.Server do
     with :ok <- Dispatch.check_contracts(module),
          {:ok, state} <- module.init(args),
          :ok <- Connection.export(conn, path) do
+      :ok = Emitter.serve(module, conn, path)
       {:ok, %{module: module, conn: conn, monitor: Process.monitor(conn), state: state}}
     else
       {:stop, reason} -> {:stop, reason}

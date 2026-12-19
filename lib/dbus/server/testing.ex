@@ -6,9 +6,20 @@ defmodule DBus.Server.Testing do
         assert {:reply, ["Hi Ada"], _state} =
                  DBus.Server.Testing.call(Hello.Server, %{greeting: "Hi"}, "SayHello", ["Ada"])
       end
+
+  ## Signals
+
+  A signal that a callback emits (`DBus.Server.emit/3`) is a message to the process that
+  runs the test, after the checks that a server makes:
+
+      DBus.Server.Testing.call(Hello.Server, state, "SayHello", ["Ada"])
+      assert_received {:dbus_signal, Hello.Interface, "Greeted", ["Ada"]}
+
+  One that has a destination is `{:dbus_signal, interface, name, args, destination}`.
   """
   alias DBus.Message
   alias DBus.Server.Dispatch
+  alias DBus.Server.Emitter
 
   require Message
 
@@ -80,8 +91,29 @@ defmodule DBus.Server.Testing do
         {:error, Message.error_name(error), error |> Message.args() |> hd(), state}
 
       {action, call, _fds} ->
-        Dispatch.run(module, action, %{call | sender: opts[:sender]}, state)
+        Emitter.testing(module, opts[:path], fn ->
+          Dispatch.run(module, action, %{call | sender: opts[:sender]}, state)
+        end)
     end
+  end
+
+  @doc """
+  Gives a message to `c:DBus.Server.handle_info/2` of a server module.
+
+      assert {:noreply, _state} =
+               DBus.Server.Testing.info(Hello.Server, state, {:arrived, "Ada"})
+
+  The result is what the callback returned. Called directly, it could not emit: there is
+  no object. An exception is not caught, since it would stop a server.
+
+  `:path` is the only option, as that of `call/5`.
+  """
+  @spec info(module(), state, msg :: term(), path: String.t()) ::
+          {:noreply, state} | {:stop, reason :: term(), state}
+        when state: term()
+  def info(module, state, msg, opts \\ []) do
+    opts = Keyword.validate!(opts, path: "/")
+    Emitter.testing(module, opts[:path], fn -> module.handle_info(msg, state) end)
   end
 
   @doc """
