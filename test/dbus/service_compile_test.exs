@@ -24,6 +24,10 @@ defmodule DBus.ServiceCompileTest do
           {"name: Hello", "name: is the name to request"},
           {~s(nam: "org.example.Hello"), ":nam is not an option"},
           {"bus: :session", ":bus is not an option"},
+          {"when_taken: :queue", "when_taken: is :stop or :wait"},
+          {"allow_replacement: :yes", "allow_replacement: is true or false"},
+          {"replace_existing: 1", "replace_existing: is true or false"},
+          {~s(notify: "me"), "notify: is a pid or the name"},
           {~s("org.example.Hello"), "keyword list"}
         ] do
       assert %{line: 2, description: description} = refused("", "use DBus.Service, #{options}")
@@ -39,8 +43,12 @@ defmodule DBus.ServiceCompileTest do
       end
       """)
 
-    assert %{id: ^module, start: {^module, :start_link, [[bus: :session]]}, shutdown: :infinity} =
-             Supervisor.child_spec({module, bus: :session}, [])
+    assert Supervisor.child_spec({module, bus: :session}, []) == %{
+             id: module,
+             start: {module, :start_link, [[bus: :session]]},
+             restart: :transient,
+             shutdown: :infinity
+           }
   end
 
   defp refused(declarations, use \\ ~s(use DBus.Service, name: "org.example.Refused")) do

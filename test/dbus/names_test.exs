@@ -90,7 +90,146 @@ defmodule DBus.NamesTest do
       assert_raise ArgumentError, ~r/:path is not an option/, fn ->
         Service.start_link(bus: :session, path: "/")
       end
+
+      assert_raise ArgumentError, ~r/when_taken: is about the name/, fn ->
+        Nameless.start_link(bus: :session, when_taken: :wait)
+      end
     end
+  end
+
+  describe "when the name is taken at the start" do
+    test "the service stops, by default", %{client: client} do
+      {:ok, :primary_owner} = Bus.request_name(client.bus, @name)
+      Process.flag(:trap_exit, true)
+
+      assert Service.start_link(bus: :session, notify: self()) == {:error, {:name_taken, @name}}
+      refute_received {:dbus_name, _name, _event}
+      # It is not in the queue either.
+      assert queue(client) == [unique(client)]
+    end
+
+    test "or it waits, and is told when the name comes", %{client: client} do
+      {:ok, :primary_owner} = Bus.request_name(client.bus, @name)
+
+      start_supervised!({Service, bus: :session, when_taken: :wait, notify: self()})
+      assert_received {:dbus_name, @name, :queued}
+      # Its objects are served already.
+      assert ping(client, Bus.unique_name(DBus.get_proxy(:session))) == {:ok, "pong"}
+
+      {:ok, :released} = Bus.release_name(client.bus, @name)
+      assert_receive {:dbus_name, @name, :acquired}, 5_000
+      assert ping(client) == {:ok, "pong"}
+    end
+
+    test "a service that waits leaves the queue when it stops", %{client: client} do
+      {:ok, :primary_owner} = Bus.request_name(client.bus, @name)
+      start_supervised!({Service, bus: :session, when_taken: :wait})
+      assert length(queue(client)) == 2
+
+      :ok = stop_supervised(Service)
+      assert queue(client) == [unique(client)]
+    end
+
+    test "or it takes the name, if its owner allows that", %{client: client} do
+      {:ok, :primary_owner} = Bus.request_name(client.bus, @name, [:allow_replacement])
+
+      start_supervised!({Service, bus: :session, replace_existing: true, notify: __MODULE__})
+      assert_received {:dbus_name, @name, :acquired}
+      assert ping(client) == {:ok, "pong"}
+    end
+  end
+
+  describe "when another program takes the name" do
+    test "it cannot, unless the service allows it", %{client: client} do
+      start_supervised!({Service, bus: :session})
+      assert Bus.request_name(client.bus, @name, [:replace_existing]) == {:ok, :in_queue}
+    end
+
+    test "the service is told, stops, and is not started again", %{client: client} do
+      {supervisor, service} = start_application(allow_replacement: true, notify: self())
+      assert_received {:dbus_name, @name, :acquired}
+
+      ref = Process.monitor(service)
+      {:ok, :primary_owner} = Bus.request_name(client.bus, @name, [:replace_existing])
+      assert_receive {:dbus_name, @name, :lost}, 5_000
+      assert_receive {:DOWN, ^ref, _, _, {:shutdown, {:name_lost, @name}}}, 5_000
+
+      assert next_child(supervisor, service) == :undefined
+      assert queue(client) == [unique(client)]
+    end
+
+    test "the application ends with it, if it says so", %{client: client} do
+      {supervisor, _service} =
+        start_application([allow_replacement: true], [significant: true],
+          auto_shutdown: :any_significant
+        )
+
+      ref = Process.monitor(supervisor)
+      {:ok, :primary_owner} = Bus.request_name(client.bus, @name, [:replace_existing])
+      assert_receive {:DOWN, ^ref, _, _, :shutdown}, 5_000
+    end
+
+    test "or the service waits, and gets it back", %{client: client} do
+      opts = [bus: :session, allow_replacement: true, when_taken: :wait, notify: self()]
+      start_supervised!({Service, opts})
+      assert_received {:dbus_name, @name, :acquired}
+
+      {:ok, :primary_owner} = Bus.request_name(client.bus, @name, [:replace_existing])
+      assert_receive {:dbus_name, @name, :lost}, 5_000
+      {:ok, :released} = Bus.release_name(client.bus, @name)
+      assert_receive {:dbus_name, @name, :acquired}, 5_000
+      assert ping(client) == {:ok, "pong"}
+    end
+  end
+
+  # Both signals are addressed to the connection, which needs no match rule for them.
+  test "a NameLost or a NameAcquired that another program sends is ignored",
+       %{client: client} do
+    service = start_supervised!({Service, bus: :session, notify: self()})
+    assert_received {:dbus_name, @name, :acquired}
+    forge(client, "NameLost")
+    seen(client, service)
+    refute_received {:dbus_name, _name, _event}
+    :ok = stop_supervised(Service)
+
+    {:ok, :primary_owner} = Bus.request_name(client.bus, @name)
+    service = start_supervised!({Service, bus: :session, when_taken: :wait, notify: self()})
+    assert_received {:dbus_name, @name, :queued}
+    forge(client, "NameAcquired")
+    seen(client, service)
+    refute_received {:dbus_name, _name, _event}
+  end
+
+  test "the descriptors of a signal are closed", %{client: client} do
+    start_supervised!({Service, bus: :session})
+    other_end = send_with_socket(client, forged("NameLost"))
+    assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
+  end
+
+  test "a process to notify that is not there changes nothing", %{client: client} do
+    start_supervised!({Service, bus: :session, notify: DBus.NamesTest.Nobody})
+    assert ping(client) == {:ok, "pong"}
+  end
+
+  # A supervisor that allows a single restart: the service comes back at its first try.
+  test "a service that waits does so again after its connection is lost", %{client: client} do
+    {:ok, :primary_owner} = Bus.request_name(client.bus, @name)
+    :ok = stop_supervised(DBus)
+
+    children = [
+      {DBus, [:session]},
+      {Service, bus: :session, when_taken: :wait, notify: self()}
+    ]
+
+    opts = [strategy: :one_for_one, max_restarts: 1]
+    start_supervised!(%{id: :application, start: {Supervisor, :start_link, [children, opts]}})
+    assert_received {:dbus_name, @name, :queued}
+
+    Process.exit(DBus.get_conn(:session), :kill)
+    assert_receive {:dbus_name, @name, :queued}, 5_000
+    {:ok, :released} = Bus.release_name(client.bus, @name)
+    assert_receive {:dbus_name, @name, :acquired}, 5_000
+    assert ping(client) == {:ok, "pong"}
   end
 
   describe "a service that stops" do
@@ -154,6 +293,56 @@ defmodule DBus.NamesTest do
       assert ping(client) == {:ok, "pong"}
       assert owner(client, @name) == unique
     end
+  end
+
+  # The service under a supervisor of its own, as in an application.
+  defp start_application(opts, child \\ [], supervisor \\ []) do
+    children = [Supervisor.child_spec({Service, [bus: :session] ++ opts}, child)]
+    args = [children, [strategy: :one_for_one] ++ supervisor]
+
+    pid =
+      start_supervised!(%{
+        id: :application,
+        start: {Supervisor, :start_link, args},
+        restart: :temporary
+      })
+
+    [{Service, service, _type, _modules}] = Supervisor.which_children(pid)
+    {pid, service}
+  end
+
+  # What the supervisor has in the place of a child that stopped, once it knows.
+  defp next_child(supervisor, old) do
+    case Supervisor.which_children(supervisor) do
+      [{Service, ^old, _type, _modules}] -> next_child(supervisor, old)
+      [{Service, child, _type, _modules}] -> child
+    end
+  end
+
+  defp forged(member) do
+    :dbus_signal.build("/org/freedesktop/DBus", @dbus, member, {[:string], [@name]},
+      destination: Bus.unique_name(DBus.get_proxy(:session))
+    )
+  end
+
+  defp forge(client, member) do
+    {:ok, _serial} = Connection.send(client.conn, forged(member))
+  end
+
+  # What the client sent before has been handled by the service: its connection passes
+  # messages on in order, and the reply of `Ping` came after.
+  defp seen(client, service) do
+    {:ok, "pong"} = ping(client, Bus.unique_name(DBus.get_proxy(:session)))
+    _state = :sys.get_state(service)
+  end
+
+  defp unique(client), do: Bus.unique_name(client.bus)
+
+  defp queue(client) do
+    {:ok, names} =
+      call(client, @dbus, "/org/freedesktop/DBus", @dbus, "ListQueuedOwners", "s", [@name])
+
+    names
   end
 
   # Waits for a process that is busy to have received that many messages.

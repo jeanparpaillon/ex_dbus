@@ -6,7 +6,13 @@ defmodule DBus.Service.Options do
 
   @type t() :: keyword()
 
-  @defaults [name: nil]
+  @defaults [
+    name: nil,
+    when_taken: :stop,
+    allow_replacement: false,
+    replace_existing: false,
+    notify: nil
+  ]
 
   @doc """
   Checks the options of `use DBus.Service`.
@@ -27,7 +33,15 @@ defmodule DBus.Service.Options do
   @spec merge!(module :: t(), given :: t()) :: t()
   def merge!(module, given) do
     with {:error, text} <- check(given), do: raise(ArgumentError, text)
-    @defaults |> Keyword.merge(module) |> Keyword.merge(given)
+    opts = @defaults |> Keyword.merge(module) |> Keyword.merge(given)
+
+    # Only here: `use DBus.Service` cannot tell whether a name will be given.
+    with nil <- opts[:name],
+         [{option, _value} | _] <- opts -- @defaults do
+      raise ArgumentError, "#{option}: is about the name of a service, and this one has none"
+    end
+
+    opts
   end
 
   # `nil` is a service without a name, also at start for one whose module has a name.
@@ -35,6 +49,21 @@ defmodule DBus.Service.Options do
 
   defp check_one({:name, other}),
     do: {:error, "name: is the name to request, a string, got: #{inspect(other)}"}
+
+  defp check_one({:when_taken, policy}) when policy in [:stop, :wait], do: nil
+
+  defp check_one({:when_taken, other}),
+    do: {:error, "when_taken: is :stop or :wait, got: #{inspect(other)}"}
+
+  defp check_one({flag, value}) when flag in [:allow_replacement, :replace_existing] do
+    if not is_boolean(value),
+      do: {:error, "#{flag}: is true or false, got: #{inspect(value)}"}
+  end
+
+  defp check_one({:notify, target}) when is_pid(target) or is_atom(target), do: nil
+
+  defp check_one({:notify, other}),
+    do: {:error, "notify: is a pid or the name of a process, got: #{inspect(other)}"}
 
   defp check_one({option, _value}) do
     known = Enum.map_join(Keyword.keys(@defaults), ", ", &"#{&1}:")

@@ -82,6 +82,19 @@ defmodule DBus.BusCase do
     {result, other_end}
   end
 
+  @doc """
+  Sends a message as the client, as `call_with_socket/6` does a call, and returns the
+  other end.
+  """
+  def send_with_socket(client, message) do
+    {given, other_end} = socket_pair()
+    {:ok, fd} = :socket.getopt(given, {:otp, :fd})
+    message = DBus.Message.dbus_message(message, fds: [fd])
+    {:ok, _serial} = DBus.Connection.send(client.conn, message)
+    :ok = :socket.close(given)
+    other_end
+  end
+
   defp socket_pair do
     {:ok, listener} = :socket.open(:inet, :stream, :tcp)
     :ok = :socket.bind(listener, %{family: :inet, addr: :loopback, port: 0})

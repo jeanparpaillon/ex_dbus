@@ -28,6 +28,37 @@ defmodule DBus.Service do
 
       {Tray.Service, bus: :session, name: "org.example.Tray-\#{System.pid()}"}
 
+  The other options say what happens when another program wants the name too. They are
+  given in the same two places.
+
+    * `when_taken:` - what to do while another program has the name, when the service
+      starts or later: `:stop`, the default, or `:wait` for it. A service that waits
+      serves its objects, under the unique name of its connection;
+    * `allow_replacement:` - `true` lets another program take the name from this one;
+    * `replace_existing:` - `true` takes the name from its owner, if that one allows it;
+    * `notify:` - the process that is told, by its pid or its registered name.
+
+  That process receives `{:dbus_name, name, event}`, where `event` is:
+
+    * `:acquired` - the service has the name, at its start or after it waited;
+    * `:queued` - the service starts, another program has the name, and the service waits
+      for it;
+    * `:lost` - another program took the name. The service then stops, or waits again.
+
+  The first one is sent before `start_link/1` returns. Nothing is sent when the name is
+  gone for another reason, the connection or the service having stopped: the next start
+  sends `:acquired` or `:queued`. The last two are logged too, as warnings.
+
+  A service that stops because it lost its name is not started again: it would find the
+  name taken. An application that is to end with it says so to its supervisor:
+
+      children = [
+        {DBus, [:session]},
+        Supervisor.child_spec({Hello.Service, bus: :session}, significant: true)
+      ]
+
+      Supervisor.start_link(children, strategy: :one_for_one, auto_shutdown: :any_significant)
+
   A service may have no name. Its clients then know it by the unique name of its
   connection, `DBus.Bus.unique_name/1`, which the application gives them. A client that
   the application calls knows it too, as the sender of the call.
@@ -42,7 +73,7 @@ defmodule DBus.Service do
     * `{:no_bus, bus}` - `DBus` is not started for this address, or has no
       connection at the moment;
     * `{:object, path, reason}` - a server did not start;
-    * `{:name_taken, name}` - another connection owns the name. The service does
+    * `{:name_taken, name}` - another connection owns the name, and the service does
       not wait for it;
     * `{:name, name, reason}` - the bus refused the request.
 
@@ -54,7 +85,11 @@ defmodule DBus.Service do
 
   The service stops when servers crash more than 3 times in 5 seconds, and when the
   connection ends, since the exports and the name end with it. Its supervisor
-  starts it again, on the new connection.
+  starts it again, on the new connection. The reasons are `{:servers_down, reason}` and
+  `{:connection_down, reason}`.
+
+  It is `restart: :transient`, for the one reason after which it is not started again:
+  `{:shutdown, {:name_lost, name}}`.
 
   ## Stop
 
@@ -71,20 +106,39 @@ defmodule DBus.Service do
   @behaviour GenServer
 
   alias DBus.Bus
+  alias DBus.Connection
+  alias DBus.Message
   alias DBus.Server
+  alias DBus.Server.Reply
   alias DBus.Service.Options
 
   require Logger
+  require Message
 
   @typedoc """
   `:bus` is an address, as `DBus.start_link/1` takes it. It is required.
 
   The others are those of `use DBus.Service`, in place of what was given there.
   """
-  @type option() :: {:bus, DBus.address()} | {:name, String.t() | nil}
+  @type option() ::
+          {:bus, DBus.address()}
+          | {:name, String.t() | nil}
+          | {:when_taken, :stop | :wait}
+          | {:allow_replacement, boolean()}
+          | {:replace_existing, boolean()}
+          | {:notify, pid() | atom()}
+
+  @typedoc """
+  What the process of `notify:` receives.
+  """
+  @type name_message() ::
+          {:dbus_name, name :: String.t(), event :: :acquired | :queued | :lost}
 
   # For the servers to finish with their calls, all of them together.
   @finish_timeout 5_000
+
+  @bus "org.freedesktop.DBus"
+  @bus_path "/org/freedesktop/DBus"
 
   @options :__dbus_service_options__
   @paths :__dbus_service_paths__
@@ -104,8 +158,14 @@ defmodule DBus.Service do
       Returns a specification to start this service under a supervisor.
       """
       def child_spec(opts) do
-        # Its servers have their time to stop, and then it stops.
-        %{id: __MODULE__, start: {__MODULE__, :start_link, [opts]}, shutdown: :infinity}
+        # Its servers have their time to stop, and then it stops. It is started again,
+        # but after it lost its name.
+        %{
+          id: __MODULE__,
+          start: {__MODULE__, :start_link, [opts]},
+          restart: :transient,
+          shutdown: :infinity
+        }
       end
 
       @doc """
@@ -203,13 +263,11 @@ defmodule DBus.Service do
     # and `terminate/2` runs when this process is told to stop.
     Process.flag(:trap_exit, true)
 
-    name = opts[:name]
-
     with {:ok, conn, proxy} <- fetch_bus(bus),
          monitor = Process.monitor(conn),
          {:ok, servers} <- start_servers(module.__dbus_objects__(), conn),
-         :ok <- request_name(proxy, name, servers) do
-      {:ok, %{monitor: monitor, proxy: proxy, servers: servers, name: name}}
+         {:ok, owner?} <- request_name(conn, proxy, opts, servers) do
+      {:ok, %{monitor: monitor, proxy: proxy, servers: servers, opts: opts, owner?: owner?}}
     else
       {:error, reason} -> {:stop, reason}
     end
@@ -217,7 +275,7 @@ defmodule DBus.Service do
 
   @impl GenServer
   def handle_info({:DOWN, monitor, :process, _pid, reason}, %{monitor: monitor} = service) do
-    {:stop, {:shutdown, {:connection_down, reason}}, service}
+    {:stop, {:connection_down, reason}, service}
   end
 
   # They crashed too often, and each crash is in the log.
@@ -225,16 +283,29 @@ defmodule DBus.Service do
     {:stop, {:servers_down, reason}, service}
   end
 
+  # Every signal of the connection comes here, with descriptors that are to be closed.
+  def handle_info({:dbus, _conn, _type, _serial, message}, service) do
+    :ok = Reply.close(Message.dbus_message(message, :fds))
+
+    case {name_signal(message, service.opts[:name]), service.owner?} do
+      {"NameAcquired", false} -> acquired(service)
+      {"NameLost", true} -> lost(service)
+      # Not about the name, or what the reply of the request has said already.
+      _nothing_new -> {:noreply, service}
+    end
+  end
+
   def handle_info(_msg, service), do: {:noreply, service}
 
   @impl GenServer
   # The name went with the connection, and nobody can be answered any more.
-  def terminate({:shutdown, {:connection_down, _reason}}, service) do
-    stop_servers(service.servers)
-  end
+  def terminate({:connection_down, _reason}, service), do: stop_servers(service.servers)
 
-  def terminate(_reason, service) do
-    release_name(service.proxy, service.name)
+  def terminate(reason, service) do
+    # A service that lost its name and does not wait has nothing to give back.
+    if not match?({:shutdown, {:name_lost, _name}}, reason),
+      do: release_name(service.proxy, service.opts[:name])
+
     service.servers |> servers() |> Server.finish(@finish_timeout)
     stop_servers(service.servers)
   end
@@ -267,22 +338,82 @@ defmodule DBus.Service do
     end
   end
 
-  defp request_name(_proxy, nil, _servers), do: :ok
+  # Whether the service owns the name. `terminate/2` is not called for a start that fails.
+  defp request_name(conn, proxy, opts, servers) do
+    case opts[:name] && ask_name(conn, proxy, opts) do
+      nil ->
+        {:ok, false}
 
-  # `terminate/2` is not called for a start that fails.
-  defp request_name(proxy, name, servers) do
-    case Bus.request_name(proxy, name, [:do_not_queue]) do
       {:ok, reply} when reply in [:primary_owner, :already_owner] ->
-        :ok
+        notify(opts, :acquired)
+        {:ok, true}
+
+      {:ok, :in_queue} ->
+        Logger.warning("The name #{opts[:name]} is taken: the service waits for it")
+        notify(opts, :queued)
+        {:ok, false}
 
       {:ok, :exists} ->
         stop_servers(servers)
-        {:error, {:name_taken, name}}
+        {:error, {:name_taken, opts[:name]}}
 
       {:error, reason} ->
         stop_servers(servers)
-        {:error, {:name, name, reason}}
+        {:error, {:name, opts[:name], reason}}
     end
+  end
+
+  # Subscribed first: the signal of a name that comes, or goes, just after the request
+  # may be ahead of the reply.
+  defp ask_name(conn, proxy, opts) do
+    :ok = Connection.subscribe(conn)
+
+    flags =
+      for {flag, true} <- [
+            do_not_queue: opts[:when_taken] == :stop,
+            allow_replacement: opts[:allow_replacement],
+            replace_existing: opts[:replace_existing]
+          ],
+          do: flag
+
+    Bus.request_name(proxy, opts[:name], flags)
+  end
+
+  # `NameAcquired` or `NameLost` for this name, from the bus. Any program can send one
+  # that differs by its sender alone, which the bus writes.
+  defp name_signal(message, name) do
+    with @bus <- Message.sender(message),
+         @bus_path <- Message.path(message),
+         @bus <- Message.interface(message),
+         [^name] <- Message.args(message) do
+      Message.member(message)
+    else
+      _other -> nil
+    end
+  end
+
+  defp acquired(service) do
+    notify(service.opts, :acquired)
+    {:noreply, %{service | owner?: true}}
+  end
+
+  defp lost(%{opts: opts} = service) do
+    Logger.warning("The name #{opts[:name]} went to another program")
+    notify(opts, :lost)
+    service = %{service | owner?: false}
+
+    case opts[:when_taken] do
+      # The bus has it in the queue again.
+      :wait -> {:noreply, service}
+      :stop -> {:stop, {:shutdown, {:name_lost, opts[:name]}}, service}
+    end
+  end
+
+  defp notify(opts, event) do
+    target = opts[:notify]
+    pid = if is_atom(target), do: Process.whereis(target), else: target
+    if pid, do: send(pid, {:dbus_name, opts[:name], event})
+    :ok
   end
 
   defp release_name(_proxy, nil), do: :ok

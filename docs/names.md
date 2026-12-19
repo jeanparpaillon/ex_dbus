@@ -100,7 +100,7 @@ the name for a service that has none: `use` cannot tell.
 
 ### 3.2 What the service does
 
-It subscribes to its connection, then starts its objects, then requests the name.
+It starts its objects, then subscribes to its connection, then requests the name.
 
 | The bus | `when_taken: :stop` | `when_taken: :wait` |
 |---|---|---|
