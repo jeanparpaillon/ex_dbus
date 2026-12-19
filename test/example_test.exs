@@ -8,6 +8,19 @@ defmodule DBus.ExampleTest.Readme do
     [example | _subsections] = String.split(section, "\n### ", parts: 2)
     DBus.CodeBlocks.blocks(example, language)
   end
+
+  # The code of the section on calling an object: before its subsections, or in the one
+  # that has this title.
+  def calling(title \\ nil) do
+    [_before, section] = "README.md" |> File.read!() |> String.split("\n## Calling an object\n")
+    [section | _next] = String.split(section, "\n## ", parts: 2)
+    parts = String.split(section, "\n### ")
+
+    part =
+      if title, do: Enum.find(parts, &String.starts_with?(&1, title <> "\n")), else: hd(parts)
+
+    DBus.CodeBlocks.blocks(part, "elixir")
+  end
 end
 
 defmodule DBus.ExampleTest do
@@ -32,6 +45,8 @@ defmodule DBus.ExampleTest.Bus do
   alias DBus.Connection
   alias DBus.ExampleTest.Readme
   alias DBus.Message
+
+  require Message
 
   # It starts another VM.
   @moduletag timeout: 120_000
@@ -60,6 +75,16 @@ defmodule DBus.ExampleTest.Bus do
     assert output =~ ~r/^\.Greeting +property +s +"Hi" +emits-change writable/m
 
     assert sh(get) == ~s(s "Hi"\n)
+
+    # `Hello.Interface` is here that of `test/support`, as another program would have it.
+    {_result, bindings} = Readme.calling() |> Enum.join("\n") |> Code.eval_string()
+    [failing] = Readme.calling("When a call fails")
+    assert {"Hey Ada", _bindings} = Code.eval_string(failing, bindings)
+    nobody = %{bindings[:hello] | destination: "org.example.exdbus.Nobody"}
+    assert {"Nobody is there", _bindings} = Code.eval_string(failing, hello: nobody)
+    assert Hello.Interface.set_greeting(bindings[:hello], "Hi") == :ok
+
+    assert sh(get) == ~s(s "Hi"\n)
     assert sh(set) == ""
     assert sh(get) == ~s(s "Hey"\n)
     assert sh(call) =~ ~s(string "Hey Ada")
@@ -72,6 +97,61 @@ defmodule DBus.ExampleTest.Bus do
     assert sh(set) == ""
     printed = monitored(port, ~s(string "Hey"), fn -> :ok end)
     assert printed =~ ~r/member=PropertiesChanged\n +string "org.example.Hello"/
+  end
+
+  # The service is played here, by its unique name: the bus may be that of a desktop.
+  test "the README calls the service of another program, and the bus", %{client: client} do
+    [contract, call] = Readme.calling("A service written by others")
+    {{:module, interface, _beam, _result}, _bindings} = Code.eval_string(contract)
+
+    start_supervised!(%{
+      id: :notifications,
+      start:
+        {DBus.Server, :start_link,
+         [
+           notifications(interface),
+           self(),
+           [conn: client.conn, path: "/org/freedesktop/Notifications"]
+         ]}
+    })
+
+    here = ~s(:session, "#{DBus.Bus.unique_name(client.bus)}")
+    to_here = String.replace(call, ~s(:session, "org.freedesktop.Notifications"), here)
+    assert to_here != call
+    Code.eval_string(to_here)
+
+    assert_receive {:notified, [_app, 0, "", "Done", "42 files", [], hints, -1]}, 5_000
+
+    assert hints == %{
+             "category" => Message.dbus_variant(type: :string, value: "transfer.complete")
+           }
+
+    [bus] = Readme.calling("The bus")
+    {_result, bindings} = Code.eval_string(bus)
+    assert DBus.Bus.unique_name(client.bus) in bindings[:names]
+  end
+
+  # It is compiled after the contract that it implements.
+  defp notifications(interface) do
+    {:module, module, _beam, _result} =
+      Module.create(
+        Module.concat(__MODULE__, Notifications),
+        quote do
+          use DBus.Server, interfaces: [unquote(interface)]
+
+          @impl true
+          def init(test), do: {:ok, test}
+
+          @impl true
+          def handle_method("Notify", _args, call, test) do
+            send(test, {:notified, DBus.Message.typed_args(call.message)})
+            {:reply, [1], test}
+          end
+        end,
+        Macro.Env.location(__ENV__)
+      )
+
+    module
   end
 
   # What is printed, up to a text and the end of its signal. `again` is done as long as

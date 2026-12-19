@@ -9,10 +9,11 @@ native implementation of the protocol: there is no binding to `libdbus`.
 
 ## Status
 
-Serving an object works: its methods, properties and signals, and the name of the
-service. It is what this page shows, and a desktop can see it: the guide
-[An icon in the tray](guides/tray-icon.md) serves an icon and its menu. Calling the
-service of another program from its contract [is not there yet](#not-there-yet).
+[Serving an object](#serving-an-object) works: its methods, properties and signals, and
+the name of the service. A desktop can see it: the guide
+[An icon in the tray](guides/tray-icon.md) serves an icon and its menu.
+[Calling an object](#calling-an-object) of another program works too, from its contract.
+Receiving its signals [is not there yet](#not-there-yet).
 
 It is not on Hex: the `ex_dbus` 0.1 found there is the previous API, which has
 nothing in common with this one.
@@ -319,19 +320,110 @@ test "tells who was greeted" do
 end
 ```
 
-### Not there yet
+## Calling an object
+
+The contract is also what a client calls the object with: it has a function for each of its
+methods and properties. The client needs the contract, and a connection to the bus
+(`{DBus, [:session]}`) in its supervision tree. A **remote object** says where the object is:
+the bus, the name of the service, and the path.
+
+```elixir
+hello = DBus.RemoteObject.new(:session, "org.example.Hello", "/org/example/Hello")
+
+{:ok, "Hi Ada"} = Hello.Interface.say_hello(hello, "Ada")
+```
+
+A property that can be read has a function of its name, and one that can be written another
+with `set_`:
+
+```elixir
+{:ok, "Hi"} = Hello.Interface.greeting(hello)
+:ok = Hello.Interface.set_greeting(hello, "Hey")
+{:ok, "Hey Ada"} = Hello.Interface.say_hello(hello, "Ada")
+```
+
+A remote object is a struct, and no process. It can be kept: it works again once a
+connection that was lost is back. The call is made in the process that calls, which waits for
+the reply. `DBus.Interface` says how the functions are named, and what they return.
+
+### When a call fails
+
+An error of the service, or of the bus, is a `DBus.Error` with its D-Bus name and its text.
+The others say what happened to the call:
+
+```elixir
+case Hello.Interface.say_hello(hello, "Ada") do
+  {:ok, message} -> message
+  {:error, %DBus.Error{name: "org.freedesktop.DBus.Error.ServiceUnknown"}} -> "Nobody is there"
+  {:error, %DBus.Error{message: text}} -> "It refused: #{text}"
+  {:error, :timeout} -> "It may still do it"
+  {:error, reason} -> "It failed: #{inspect(reason)}"
+end
+```
+
+`DBus.RemoteObject` lists the reasons. A call waits 5 seconds for its reply, unless the remote
+object has another `timeout`, as `%{hello | timeout: 30_000}`.
+
+### A service written by others
+
+Its contract is written from its documentation, or from what `busctl introspect` prints. It
+needs no more than the members that are called. This one shows a notification on the desktop:
+
+```elixir
+defmodule Notifications.Interface do
+  use DBus.Interface, name: "org.freedesktop.Notifications"
+
+  method "Notify" do
+    arg "app_name", "s", :in
+    arg "replaces_id", "u", :in
+    arg "app_icon", "s", :in
+    arg "summary", "s", :in
+    arg "body", "s", :in
+    arg "actions", "as", :in
+    arg "hints", "a{sv}", :in
+    arg "expire_timeout", "i", :in
+    arg "id", "u", :out
+  end
+end
+```
+
+The contract does not say what a variant (`v`) holds, so the caller does. **A bare string
+there is sent as an array of bytes**, which a service most often refuses or ignores:
+
+```elixir
+require DBus.Message
+
+path = "/org/freedesktop/Notifications"
+desktop = DBus.RemoteObject.new(:session, "org.freedesktop.Notifications", path)
+hints = %{"category" => DBus.Message.dbus_variant(type: :string, value: "transfer.complete")}
+
+{:ok, _id} =
+  Notifications.Interface.notify(desktop, "my_app", 0, "", "Done", "42 files", [], hints, -1)
+```
+
+### The bus
+
+The bus is an object too, and `DBus.Interfaces.Bus` is its contract:
+
+```elixir
+bus = DBus.RemoteObject.bus(:session)
+{:ok, names} = DBus.Interfaces.Bus.list_names(bus)
+```
+
+## Not there yet
 
 | What | Issue |
 |---|---|
-| Calling the service of another program through its contract | [#8](https://github.com/jeanparpaillon/ex_dbus/issues/8) |
 | Receiving the signals of another program | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
+| Calling a method that takes or returns a file descriptor, through its contract | [#41](https://github.com/jeanparpaillon/ex_dbus/issues/41) |
 
 The design of the whole is in [the API design](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md),
 [the design of method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md),
 [that of introspection](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/introspection.md),
 [that of properties](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/properties.md),
-[that of signals](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/signals.md) and
-[that of names](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/names.md).
+[that of signals](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/signals.md),
+[that of names](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/names.md) and
+[that of the client](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/client.md).
 
 ## Running the tests
 

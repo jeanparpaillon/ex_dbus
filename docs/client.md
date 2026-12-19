@@ -3,7 +3,7 @@
 **Feature:** [#8](https://github.com/jeanparpaillon/ex_dbus/issues/8),
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repository:** ex_dbus only
-**State:** agreed on 2026-12-19. §8 has the decisions.
+**State:** agreed on 2026-12-19, and built in tasks 11.1 to 11.5. §8 has the decisions.
 Baseline: ex_dbus `next` at `fd5d36c`, which pins erlang-dbus at `189377f`
 
 This is the design of F5.1 and F5.3 in [the API design](api-design.md), and of what F1.5 says of
@@ -31,7 +31,7 @@ Out of scope:
 | Receiving signals, and hearing that a property changed | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
 | A contract made from the introspection data of a remote object | *Later* in the story |
 | A cache of the properties | not planned: without `PropertiesChanged` it would be wrong |
-| Methods that take or return a file descriptor | an issue of their own (§8, 2) |
+| Methods that take or return a file descriptor | [#41](https://github.com/jeanparpaillon/ex_dbus/issues/41) (§8, 2) |
 
 ## 2. What is there
 
@@ -40,8 +40,8 @@ Out of scope:
 - **The issue describes an older state.** `DBus.Interfaces.Properties` no longer has code that
   forwards calls: it is a contract only. `DBus.Message` no longer reads a schema.
 - **erlang-dbus lacks nothing.** `dbus_rpc:call_message/3` runs in the calling process, returns the
-  whole reply, and says `{:connection_down, reason}` when there is no connection. ex_dbus does not
-  wrap it yet.
+  whole reply, and says `{:connection_down, reason}` when there is no connection. ex_dbus did not
+  wrap it before 11.1.
 
 Tried on 2026-12-19, with a draft of §3 on a private bus. The existing tests pass with it.
 
@@ -188,7 +188,8 @@ bus = DBus.RemoteObject.bus(:session)
 {:ok, ":1.42"} = DBus.Interfaces.Bus.get_name_owner(bus, "org.example.Hello")
 ```
 
-`DBus.RemoteObject.bus/1` writes the name and the path of the bus.
+`DBus.RemoteObject.bus/1` writes the name and the path of the bus. `dbus-daemon` has two methods
+more, `ReloadConfig` and `GetConnectionAppArmorSecurityContext`: they are its own, and are left out.
 
 `DBus.Bus` stays the way to ask for a name or to add a match rule: it gives `:primary_owner`, where
 the contract gives 1. The documentation of each says so.
@@ -229,6 +230,9 @@ service of the example:
 - the bus: `list_names/1`, `get_name_owner/2` and its error, `features/1`.
 
 Those in bold are the *Done when* of #8.
+
+The code of the README runs too, in `example_test.exs`: against `examples/hello.exs`, which is
+another program, and against a service of notifications that the test plays.
 
 Without a bus, in `interface_test.exs`: each row of §3.2, the two clashes found on a real desktop,
 the members that have no function, and the names that do not compile. The specs are Dialyzer's to

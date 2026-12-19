@@ -1,7 +1,7 @@
 # Server-side API design
 
 Status: decided on 2026-12-18. The server side is implemented, but for F1.3 and F3.5
-to F3.7. Stages 4 and 5 are not.
+to F3.7, and a client calls it: F5.1 and F5.3. Stage 4 and F5.2 are not.
 Tracked as the story
 [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1),
 whose features are cut by outcome and cite the feature numbers below.
@@ -191,7 +191,8 @@ tests.
   `emits_changed: true | :invalidates | :const | false`, published as the
   `org.freedesktop.DBus.Property.EmitsChangedSignal` annotation.
 - **F1.5** Contracts for the standard interfaces and for `org.freedesktop.DBus`
-  shipped as `DBus.Interface` modules.
+  shipped as `DBus.Interface` modules: `DBus.Interfaces.Introspectable`, `Peer`,
+  `Properties` and `Bus`. That of `ObjectManager` comes with F3.7.
 
 ### Stage 2 — Server (`DBus.Server`)
 
@@ -256,11 +257,12 @@ collisions between interfaces are resolved) is still to be specified.
 
 ### Stage 5 — Client reuse
 
-- **F5.1** A typed proxy generated from the same `DBus.Interface`.
+- **F5.1** A typed proxy generated from the same `DBus.Interface`: the contract has a
+  function for each method and property, which takes a `DBus.RemoteObject`, a struct that
+  says where the object is ([client](client.md)).
 - **F5.2** Signal subscription through the proxy, including the match rule.
-- **F5.3** `DBus.Interfaces.Properties` split into contract (F1.5), server
-  implementation (F3.2) and proxy. The RPC-forwarding code currently in that
-  module becomes the proxy.
+- **F5.3** The properties of a remote object, read and written through
+  `DBus.Interfaces.Properties`, which is a contract as the others (F1.5).
 
 ### Stage 6 — Example and guides
 
