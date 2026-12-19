@@ -4,9 +4,9 @@
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repositories:** ex_dbus, and one task in erlang-dbus
 ([plan](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/plans/properties.md))
-**State:** agreed on 2026-12-19. Task 8.11 of §9 is implemented: §3.1, and §3.2 but for
-the standard interface. Baseline: ex_dbus `next` at `869a69f`, erlang-dbus `next` at
-`6dd85b1`
+**State:** agreed on 2026-12-19. Tasks 8.11 and 8.12 of §9 are implemented: all of §3 but
+for `Set`, `handle_set/4` and `Testing.set/5`. Baseline: ex_dbus `next` at `869a69f`,
+erlang-dbus `next` at `6dd85b1`
 
 This is the design of F1.4, of the properties of F1.1 and F2.1, and of the
 `Properties` half of F3.2 in [the API design](api-design.md). It builds on
@@ -244,8 +244,9 @@ assert {:ok, %{greeting: "Hey"}} = DBus.Server.Testing.set(Hello.Server, state, 
 assert {:reply, %{"Greeting" => "Hi"}, _state} = DBus.Server.Testing.get_all(Hello.Server, state)
 ```
 
-They take the options of `call/5`. The interface is `""` by default, and the
-`:signature` of `set/5` that of the contract: another one is how to see a value refused.
+They take the options of `call/5`, but for `:signature`, which only `set/5` has: the
+arguments of the two others are always strings. The interface is `""` by default, and the
+`:signature` of `set/5` is that of the contract: another one is how to see a value refused.
 Values are bare, where `call/5` with `"GetAll"` gives the variants of the reply.
 
 ## 4. Checked against the model

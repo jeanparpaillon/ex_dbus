@@ -35,9 +35,10 @@ defmodule DBus.Server do
 
   Nor does it see `org.freedesktop.DBus.Introspectable`, by which a tool such as
   `busctl introspect` reads the interfaces of an object, and the names of those
-  below it. Every server answers it from its contracts. The connection answers
-  `org.freedesktop.DBus.Peer`. So neither is in `interfaces:`, and a server that
-  declares a contract of that name does not start.
+  below it. Every server answers it from its contracts, and
+  `org.freedesktop.DBus.Properties` too, as the next section says. The connection
+  answers `org.freedesktop.DBus.Peer`. So none of the three is in `interfaces:`, and a
+  server that declares a contract of that name does not start.
 
   Values are the terms of erlang-dbus (`DBus.Message`). The contract gives their
   types. Values that do not fit it are logged, and the caller gets
@@ -45,6 +46,27 @@ defmodule DBus.Server do
 
   A call may ask for no reply. Its handler runs all the same, and its result is
   not sent.
+
+  ## Properties
+
+  A client reads the properties of the contracts one at a time (`Get`), or all those
+  of an interface (`GetAll`). `c:handle_get/3` gives the value of each:
+
+      @impl true
+      def handle_get("Greeting", _call, state), do: {:reply, state.greeting, state}
+
+  A server whose contracts have a property that can be read does not start without
+  this callback. It sees only a property that exists and can be read. The library
+  answers the rest: `UnknownInterface`, `UnknownProperty`, and `AccessDenied` for a
+  property that is `:write`.
+
+  `GetAll` has what `Get` would answer, and leaves the rest out without a word to the
+  caller: a `:write` property; one whose getter returns an error or raises; and, when
+  the caller names no interface, a name that several contracts have. A getter that
+  raises is logged here too.
+
+  Writing is not there yet: `Set` is answered
+  `org.freedesktop.DBus.Error.NotSupported`.
 
   ## Errors
 
@@ -120,6 +142,23 @@ defmodule DBus.Server do
               | {:noreply, state()}
 
   @doc """
+  Gives the value of a property of the contracts, for `Get` and `GetAll`.
+
+  The value is bare: the contract gives its type. `call.interface` is the interface
+  of the property, which tells two contracts that share a name apart. `call.member` is
+  `"Get"` or `"GetAll"`.
+
+  It answers at once: there is no `{:noreply, state}`. A value that takes time to
+  obtain is kept in the state. An error, returned or raised, is as that of
+  `c:handle_method/4`.
+  """
+  @callback handle_get(property :: String.t(), Call.t(), state()) ::
+              {:reply, value :: term(), state()}
+              | {:error, name :: String.t(), message :: String.t(), state()}
+
+  @optional_callbacks handle_get: 3
+
+  @doc """
   Handles any other message the process receives. By default, it is ignored.
   """
   @callback handle_info(msg :: term(), state()) ::
@@ -157,7 +196,8 @@ defmodule DBus.Server do
   reason of `c:init/1`, or with that of the export: `{:already_exported, pid}` for
   a path that another process serves, `{:invalid_path, path}`. It is
   `{:reserved_interface, name}` for a contract named like an interface that the
-  library answers.
+  library answers, and `{:missing_callback, {module, :handle_get, 3}}` for one with a
+  property that the module has no callback to read.
   """
   @spec start_link(module(), args :: term(), [option()]) :: GenServer.on_start()
   def start_link(module, args, opts) do
@@ -221,11 +261,6 @@ defmodule DBus.Server do
   @impl GenServer
   def handle_info({:dbus, _conn, :method_call, _serial, message}, server) do
     case Dispatch.resolve(server.module, server.conn, message) do
-      {:ok, call, unclaimed} ->
-        # Before the handler runs: it may not return.
-        Reply.close(unclaimed)
-        {:noreply, %{server | state: handle_call_message(call, server)}}
-
       {:introspect, call, unclaimed} ->
         Reply.close(unclaimed)
 
@@ -239,6 +274,11 @@ defmodule DBus.Server do
         Reply.close(unclaimed)
         Reply.send(server.conn, message, error)
         {:noreply, server}
+
+      {action, call, unclaimed} ->
+        # Before the handler runs: it may not return.
+        Reply.close(unclaimed)
+        {:noreply, %{server | state: Reply.run(server.module, action, call, server.state)}}
     end
   end
 
@@ -250,21 +290,6 @@ defmodule DBus.Server do
     case server.module.handle_info(msg, server.state) do
       {:noreply, state} -> {:noreply, %{server | state: state}}
       {:stop, reason, state} -> {:stop, reason, %{server | state: state}}
-    end
-  end
-
-  defp handle_call_message(call, server) do
-    case Dispatch.handle(server.module, call, server.state) do
-      {:reply, values, state} ->
-        Reply.send(server.conn, call.message, Dispatch.reply(call, values))
-        state
-
-      {:error, name, text, state} ->
-        Reply.send(server.conn, call.message, Message.error(call.message, name, text))
-        state
-
-      {:noreply, state} ->
-        state
     end
   end
 end

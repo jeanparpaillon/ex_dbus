@@ -10,11 +10,16 @@ defmodule DBus.Server.Testing do
   alias DBus.Message
   alias DBus.Server.Dispatch
 
+  require Message
+
   @type option() ::
           {:interface, String.t()}
           | {:path, String.t()}
           | {:sender, String.t()}
           | {:signature, Message.signature()}
+
+  @type property_option() ::
+          {:interface, String.t()} | {:path, String.t()} | {:sender, String.t()}
 
   @doc """
   Calls a method of a server module, with a given state.
@@ -28,6 +33,8 @@ defmodule DBus.Server.Testing do
   `org.freedesktop.DBus.Error.Failed` then, and the exception is in the log.
 
   `"Introspect"` is answered as a server does, for an object that has none below it.
+  So are the methods of `org.freedesktop.DBus.Properties`, for which `get/4` and
+  `get_all/3` are shorter.
 
   After `{:noreply, state}`, `DBus.Server.reply/2` has no connection to answer on,
   and returns an error.
@@ -66,16 +73,69 @@ defmodule DBus.Server.Testing do
       |> deliver(member)
 
     case Dispatch.resolve(module, nil, message) do
-      {:ok, call, _fds} ->
-        Dispatch.handle(module, %{call | sender: opts[:sender]}, state)
-
       {:introspect, _call, _fds} ->
         {:reply, Dispatch.introspect(module, []), state}
 
       {:refused, error, _fds} ->
         {:error, Message.error_name(error), error |> Message.args() |> hd(), state}
+
+      {action, call, _fds} ->
+        Dispatch.run(module, action, %{call | sender: opts[:sender]}, state)
     end
   end
+
+  @doc """
+  Reads a property of a server module, as `Get` does.
+
+      assert {:reply, "Hi", _state} =
+               DBus.Server.Testing.get(Hello.Server, %{greeting: "Hi"}, "Greeting")
+
+  The result is what the getter returned, or the error that the caller gets, as for
+  `call/5`.
+
+  The options are those of `call/5`, without `:signature`. `:interface` is that of the
+  property. By default none is named, and the property is found if one contract of the
+  server has it.
+  """
+  @spec get(module(), state, property :: String.t(), [property_option()]) ::
+          {:reply, value :: term(), state}
+          | {:error, name :: String.t(), text :: String.t(), state}
+        when state: term()
+  def get(module, state, property, opts \\ []) do
+    with {:reply, [variant], state} <- call_properties(module, state, "Get", [property], opts) do
+      {:reply, bare(variant), state}
+    end
+  end
+
+  @doc """
+  Reads the properties of a server module, as `GetAll` does.
+
+      assert {:reply, %{"Greeting" => "Hi"}, _state} =
+               DBus.Server.Testing.get_all(Hello.Server, %{greeting: "Hi"})
+
+  A property that is not in the map is one that `get/4` gives an error for. The
+  options are those of `get/4`. By default no interface is named, and the properties
+  are those of all the contracts.
+  """
+  @spec get_all(module(), state, [property_option()]) ::
+          {:reply, %{String.t() => term()}, state}
+          | {:error, name :: String.t(), text :: String.t(), state}
+        when state: term()
+  def get_all(module, state, opts \\ []) do
+    with {:reply, [values], state} <- call_properties(module, state, "GetAll", [], opts) do
+      {:reply, Map.new(values, fn {name, variant} -> {name, bare(variant)} end), state}
+    end
+  end
+
+  # The interface of the property is an argument, and not that of the call.
+  defp call_properties(module, state, member, args, opts) do
+    opts = Keyword.validate!(opts, [:path, :sender, interface: ""])
+    {interface, opts} = Keyword.pop!(opts, :interface)
+    opts = [interface: "org.freedesktop.DBus.Properties"] ++ opts
+    call(module, state, member, [interface | args], opts)
+  end
+
+  defp bare(Message.dbus_variant(value: value)), do: value
 
   # A method that is not found has no types to give to its arguments, and is
   # refused before they are looked at.

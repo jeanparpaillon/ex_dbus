@@ -51,6 +51,26 @@ defmodule DBus.Server.Reply do
   end
 
   @doc """
+  Runs what a call was found to be, as `DBus.Server.Dispatch.run/4` does, sends the
+  answer, and returns the new state.
+  """
+  @spec run(module(), Dispatch.action(), DBus.Call.t(), state) :: state when state: term()
+  def run(module, action, call, state) do
+    case Dispatch.run(module, action, call, state) do
+      {:reply, values, state} ->
+        send(call.conn, call.message, Dispatch.reply(call, values))
+        state
+
+      {:error, name, text, state} ->
+        send(call.conn, call.message, Message.error(call.message, name, text))
+        state
+
+      {:noreply, state} ->
+        state
+    end
+  end
+
+  @doc """
   Answers `Introspect` for a module that has contracts, with the names below it.
   """
   @spec introspect(module(), DBus.Call.t(), children :: [String.t()]) :: :ok

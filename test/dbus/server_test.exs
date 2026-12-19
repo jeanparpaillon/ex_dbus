@@ -97,9 +97,24 @@ defmodule DBus.ServerTest do
     use DBus.Interface, name: "org.freedesktop.DBus.Peer"
   end
 
+  defmodule Readable do
+    use DBus.Interface, name: "org.example.exdbus.Readable"
+    property "Key", "s", :write
+    property "Title", "s", :readwrite
+  end
+
+  defmodule WriteOnly do
+    use DBus.Interface, name: "org.example.exdbus.WriteOnly"
+    property "Key", "s", :write
+  end
+
+  # None of them has `handle_get/3`.
   for {module, contract} <- [
         {Reserved, DBus.Interfaces.Introspectable},
-        {ReservedByName, OwnPeer}
+        {ReservedProperties, DBus.Interfaces.Properties},
+        {ReservedByName, OwnPeer},
+        {NoGetter, Readable},
+        {NoGetterNeeded, WriteOnly}
       ] do
     defmodule module do
       use DBus.Server, interfaces: [Probe.Interface, unquote(contract)]
@@ -308,6 +323,7 @@ defmodule DBus.ServerTest do
 
     for {module, name} <- [
           {Reserved, "org.freedesktop.DBus.Introspectable"},
+          {ReservedProperties, "org.freedesktop.DBus.Properties"},
           {ReservedByName, "org.freedesktop.DBus.Peer"}
         ] do
       assert Server.start_link(module, self(), conn: conn, path: @path) ==
@@ -315,6 +331,18 @@ defmodule DBus.ServerTest do
     end
 
     refute_received :started
+  end
+
+  test "a server does not start without the getter that its contracts need", %{conn: conn} do
+    Process.flag(:trap_exit, true)
+
+    assert Server.start_link(NoGetter, self(), conn: conn, path: @path) ==
+             {:error, {:missing_callback, {NoGetter, :handle_get, 3}}}
+
+    refute_received :started
+
+    start_server(NoGetterNeeded, self())
+    assert_received :started
   end
 
   test "other messages are for handle_info/2, which can stop the server",

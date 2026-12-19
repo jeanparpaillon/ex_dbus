@@ -7,8 +7,10 @@ defmodule DBus.Server.Dispatch do
   alias DBus.Call
   alias DBus.Interface
   alias DBus.Interface.Method
+  alias DBus.Interface.Property
   alias DBus.Interfaces.Introspectable
   alias DBus.Interfaces.Peer
+  alias DBus.Interfaces.Properties
   alias DBus.Introspection
   alias DBus.Message
 
@@ -16,36 +18,53 @@ defmodule DBus.Server.Dispatch do
   require Message
 
   @failed "org.freedesktop.DBus.Error.Failed"
+  @unknown_interface "org.freedesktop.DBus.Error.UnknownInterface"
   @unknown_method "org.freedesktop.DBus.Error.UnknownMethod"
+  @unknown_property "org.freedesktop.DBus.Error.UnknownProperty"
+  @access_denied "org.freedesktop.DBus.Error.AccessDenied"
   @invalid_args "org.freedesktop.DBus.Error.InvalidArgs"
+  @not_supported "org.freedesktop.DBus.Error.NotSupported"
 
-  # What every object has besides its own interfaces. The connection answers `Peer`,
-  # whose calls never come here.
-  @standard [Introspectable, Peer]
+  # What every object has besides its own interfaces, in the order of its XML. The
+  # connection answers `Peer`, whose calls never come here.
+  @answered [Introspectable, Properties]
+  @standard @answered ++ [Peer]
   @introspectable Introspectable.__dbus_interface__().name
+  @properties Properties.__dbus_interface__().name
 
   @type refusal() ::
           :unknown_interface
           | :unknown_method
           | {:ambiguous, interfaces :: [String.t()]}
 
+  @typedoc """
+  What a call is answered with: the handler, the XML of the object, or the getters of
+  one property or of several, each with the name of its interface.
+  """
+  @type action() ::
+          :ok
+          | :introspect
+          | {:get, Property.t()}
+          | {:get_all, [{interface :: String.t(), Property.t()}]}
+
   @doc """
   Looks a call up in the contracts of a server module.
 
-  `{:ok, call, fds}` is a call for the handler. It does not see the others:
-  `{:introspect, call, fds}` is answered with `introspect/2`, and
-  `{:refused, error, fds}` with `error`. `fds` are the
-  descriptors that came with the message and that nobody will read: the caller
-  closes them.
+  `{:ok, call, fds}` is a call for the handler, and it does not see the others.
+  `{:introspect, call, fds}` is answered with `introspect/2`, `{:refused, error, fds}`
+  with `error`, and any other action with `run/4`, as `:ok` is. `fds` are the
+  descriptors that came with the message and that nobody will read: the caller closes
+  them.
   """
   @spec resolve(module(), DBus.Connection.connection() | nil, Message.t()) ::
-          {:ok | :introspect, Call.t(), fds :: [non_neg_integer()]}
+          {action(), Call.t(), fds :: [non_neg_integer()]}
           | {:refused, error :: Message.t(), fds :: [non_neg_integer()]}
   def resolve(module, conn, message) do
     member = Message.member(message)
 
     with {:ok, interface, method} <- lookup(module, Message.interface(message), member),
-         :ok <- check_signature(message, interface, method) do
+         :ok <- check_signature(message, interface, method),
+         {:ok, action, interface} <- action(module, interface, member, message) do
       {message, unclaimed} = split_fds(message, method)
 
       call = %Call{
@@ -58,63 +77,145 @@ defmodule DBus.Server.Dispatch do
         method: method
       }
 
-      {if(interface == @introspectable, do: :introspect, else: :ok), call, unclaimed}
+      {action, call, unclaimed}
     else
       {:error, reason} ->
         {:refused, refusal(message, reason), Message.dbus_message(message, :fds)}
     end
   end
 
+  # With the interface that `call.interface` is: for a getter, that of the property.
+  defp action(_module, @introspectable, "Introspect", _message) do
+    {:ok, :introspect, @introspectable}
+  end
+
+  defp action(module, @properties, "Get", message) do
+    [interface, name] = Message.args(message)
+
+    with {:ok, interface, property} <- fetch_readable(module, interface, name) do
+      {:ok, {:get, property}, interface}
+    end
+  end
+
+  defp action(module, @properties, "GetAll", message) do
+    [interface] = Message.args(message)
+
+    with {:ok, properties} <- readable(module, interface) do
+      {:ok, {:get_all, properties}, @properties}
+    end
+  end
+
+  defp action(_module, @properties, "Set", _message), do: {:error, :set_not_supported}
+  defp action(_module, interface, _member, _message), do: {:ok, :ok, interface}
+
   @doc """
   Finds a method in the contracts of a server module.
 
   `INTERFACE` is optional in a method call. Without it, the method is the one
   declared interface that has the member: with several, none runs by accident.
-  The contracts of the application come before `Introspectable`, which answers
-  such a call only if none of them has the member.
+  The contracts of the application come before `Introspectable` and `Properties`,
+  which answer such a call only if none of them has the member.
   """
   @spec lookup(module(), interface :: String.t() | nil, member :: String.t()) ::
           {:ok, interface :: String.t(), Method.t()} | {:error, refusal()}
   def lookup(module, nil, member) do
-    found =
-      for interface <- module.__dbus_interfaces__(),
-          {:ok, method} <- [Interface.fetch_method(interface, member)],
-          do: {interface.__dbus_interface__().name, method}
-
-    case found do
-      [{name, method}] -> {:ok, name, method}
-      [] -> lookup_in(Introspectable, member)
-      several -> {:error, {:ambiguous, Enum.map(several, &elem(&1, 0))}}
+    with {:error, :not_found} <- search(module.__dbus_interfaces__(), &fetch_method(&1, member)),
+         {:error, :not_found} <- search(@answered, &fetch_method(&1, member)) do
+      {:error, :unknown_method}
     end
   end
 
   def lookup(module, name, member) do
-    interfaces = module.__dbus_interfaces__() ++ [Introspectable]
-
-    case Enum.find(interfaces, &(&1.__dbus_interface__().name == name)) do
-      nil -> {:error, :unknown_interface}
-      interface -> lookup_in(interface, member)
+    with {:ok, interface} <- find_interface(module.__dbus_interfaces__() ++ @answered, name),
+         {:error, :not_found} <- search([interface], &fetch_method(&1, member)) do
+      {:error, :unknown_method}
     end
   end
 
-  defp lookup_in(interface, member) do
-    case Interface.fetch_method(interface, member) do
-      {:ok, method} -> {:ok, interface.__dbus_interface__().name, method}
-      :error -> {:error, :unknown_method}
+  defp fetch_method(interface, member), do: Interface.fetch_method(interface, member)
+
+  # Finds the one interface that has a member, be it a method or a property.
+  defp search(interfaces, fetch) do
+    found =
+      for interface <- interfaces,
+          {:ok, member} <- [fetch.(interface)],
+          do: {interface.__dbus_interface__().name, member}
+
+    case found do
+      [{name, member}] -> {:ok, name, member}
+      [] -> {:error, :not_found}
+      several -> {:error, {:ambiguous, Enum.map(several, &elem(&1, 0))}}
+    end
+  end
+
+  defp find_interface(interfaces, name) do
+    case Enum.find(interfaces, &(&1.__dbus_interface__().name == name)) do
+      nil -> {:error, :unknown_interface}
+      interface -> {:ok, interface}
+    end
+  end
+
+  # A property is named by the arguments of the call, where `""` stands for no
+  # interface. The standard interfaces are there too, and have no property.
+  defp interfaces_named(module, ""), do: {:ok, module.__dbus_interfaces__()}
+
+  defp interfaces_named(module, name) do
+    case find_interface(module.__dbus_interfaces__() ++ @standard, name) do
+      {:ok, interface} -> {:ok, [interface]}
+      {:error, :unknown_interface} -> {:error, {:unknown_interface_named, name}}
+    end
+  end
+
+  defp fetch_readable(module, interface, name) do
+    with {:ok, interfaces} <- interfaces_named(module, interface) do
+      case search(interfaces, &Interface.fetch_property(&1, name)) do
+        {:ok, interface, %Property{access: :write}} -> {:error, {:write_only, interface, name}}
+        {:ok, interface, property} -> {:ok, interface, property}
+        {:error, :not_found} -> {:error, {:unknown_property, interface, name}}
+        {:error, {:ambiguous, names}} -> {:error, {:ambiguous_property, name, names}}
+      end
+    end
+  end
+
+  # Each property is looked up as `Get` does: `GetAll` has those, and no other.
+  defp readable(module, interface) do
+    with {:ok, interfaces} <- interfaces_named(module, interface) do
+      {:ok,
+       for declared <- interfaces,
+           %Property{name: name} <- declared.__dbus_interface__().properties,
+           {:ok, interface, property} <- [fetch_readable(module, interface, name)] do
+         {interface, property}
+       end}
     end
   end
 
   @doc """
-  Checks that the contracts of a server module are contracts, and that none is
-  named like a standard interface, which the library answers.
+  Checks that the contracts of a server module are contracts, that none is named
+  like a standard interface, which the library answers, and that the module has the
+  callbacks they need.
   """
-  @spec check_contracts(module()) :: :ok | {:error, {:reserved_interface, String.t()}}
+  @spec check_contracts(module()) ::
+          :ok | {:error, {:reserved_interface, String.t()} | {:missing_callback, mfa()}}
   def check_contracts(module) do
     reserved = names(@standard)
 
     case Enum.filter(names(module.__dbus_interfaces__()), &(&1 in reserved)) do
-      [] -> :ok
+      [] -> check_callbacks(module)
       [name | _] -> {:error, {:reserved_interface, name}}
+    end
+  end
+
+  # The compiler cannot tell: whether the callback is needed is in the contracts.
+  # `function_exported?/3` is right because the module is loaded, having been asked
+  # for them.
+  defp check_callbacks(module) do
+    properties = Enum.flat_map(module.__dbus_interfaces__(), & &1.__dbus_interface__().properties)
+
+    if Enum.any?(properties, &(&1.access != :write)) and
+         not function_exported?(module, :handle_get, 3) do
+      {:error, {:missing_callback, {module, :handle_get, 3}}}
+    else
+      :ok
     end
   end
 
@@ -133,22 +234,65 @@ defmodule DBus.Server.Dispatch do
   end
 
   @doc """
-  Runs the handler of a server module on a call, and returns what to answer.
+  Runs what `resolve/3` found for a call: the handler of a server module, or its
+  getters. Returns what to answer.
 
   An exception is an answer too, with the state as it was before the call. That
   of a `DBus.Error` is the error it stands for. Any other is logged, and the
   caller is told nothing of it: it may say more than a caller should read. An
   `exit` and a `throw` are not caught.
+
+  `GetAll` leaves out a property whose getter fails, whichever way: the caller would
+  otherwise get none of the others. Each getter has the state the one before returned.
   """
-  @spec handle(module(), Call.t(), state) ::
+  @spec run(module(), action(), Call.t(), state) ::
           {:reply, values :: [term()], state}
           | {:error, name :: String.t(), text :: String.t(), state}
           | {:noreply, state}
         when state: term()
-  def handle(module, %Call{} = call, state) do
-    call.member
-    |> module.handle_method(Message.args(call.message), call, state)
-    |> check_return!(module)
+  def run(module, :ok, %Call{} = call, state) do
+    rescuing("handler of #{call.interface}.#{call.member}", call, state, fn ->
+      call.member
+      |> module.handle_method(Message.args(call.message), call, state)
+      |> check_return!(module)
+    end)
+  end
+
+  def run(module, {:get, property}, %Call{} = call, state) do
+    with {:reply, value, state} <- get(module, property, call, state) do
+      {:reply, [variant(property, value)], state}
+    end
+  end
+
+  def run(module, {:get_all, properties}, %Call{} = call, state) do
+    {values, state} =
+      Enum.reduce(properties, {%{}, state}, fn {interface, property}, {values, state} ->
+        case get(module, property, %{call | interface: interface}, state) do
+          {:reply, value, state} ->
+            {Map.put(values, property.name, variant(property, value)), state}
+
+          {:error, _name, _text, state} ->
+            {values, state}
+        end
+      end)
+
+    {:reply, [values], state}
+  end
+
+  defp get(module, property, call, state) do
+    rescuing("getter of #{call.interface}.#{property.name}", call, state, fn ->
+      property.name
+      |> module.handle_get(call, state)
+      |> check_get_return!(module)
+    end)
+  end
+
+  defp variant(property, value) do
+    Message.dbus_variant(type: property.dbus_type, value: value)
+  end
+
+  defp rescuing(what, call, state, fun) do
+    fun.()
   rescue
     exception ->
       case DBus.Error.fetch(exception) do
@@ -156,7 +300,7 @@ defmodule DBus.Server.Dispatch do
           {:error, name, text, state}
 
         :error ->
-          log_exception(call, exception, __STACKTRACE__)
+          log_exception(what, call, exception, __STACKTRACE__)
           {:error, @failed, "The method call failed.", state}
       end
   end
@@ -183,11 +327,23 @@ defmodule DBus.Server.Dispatch do
             "got: #{inspect(other)}"
   end
 
+  defp check_get_return!({:reply, _value, _state} = reply, _module), do: reply
+
+  defp check_get_return!({:error, name, text, _state} = error, _module) when is_binary(text) do
+    DBus.Error.check_name!(name)
+    error
+  end
+
+  defp check_get_return!(other, module) do
+    raise "#{inspect(module)}.handle_get/3 must return {:reply, value, state} or " <>
+            "{:error, name, message, state}, got: #{inspect(other)}"
+  end
+
   # `crash_reason` is the key of Logger that the tools that collect errors read.
-  defp log_exception(call, exception, stacktrace) do
+  defp log_exception(what, call, exception, stacktrace) do
     # credo:disable-for-next-line Credo.Check.Warning.MissedMetadataKeyInLoggerConfig
     Logger.error(
-      "The handler of #{call.interface}.#{call.member} on #{call.path} raised\n" <>
+      "The #{what} on #{call.path} raised\n" <>
         Exception.format(:error, exception, stacktrace),
       crash_reason: {exception, stacktrace}
     )
@@ -220,8 +376,46 @@ defmodule DBus.Server.Dispatch do
       message,
       @unknown_method,
       "Method '#{Message.member(message)}' is in several interfaces, the call must name one: " <>
-        Enum.map_join(interfaces, ", ", &"'#{&1}'") <> "."
+        quoted(interfaces) <> "."
     )
+  end
+
+  # The interface that the arguments name, and not that of the call.
+  defp refusal(message, {:unknown_interface_named, name}) do
+    Message.error(message, @unknown_interface, "Unknown interface '#{name}'.")
+  end
+
+  defp refusal(message, {:unknown_property, "", name}) do
+    Message.error(message, @unknown_property, "Unknown property '#{name}'.")
+  end
+
+  defp refusal(message, {:unknown_property, interface, name}) do
+    Message.error(
+      message,
+      @unknown_property,
+      "Unknown property '#{name}' on interface '#{interface}'."
+    )
+  end
+
+  defp refusal(message, {:ambiguous_property, name, interfaces}) do
+    Message.error(
+      message,
+      @unknown_property,
+      "Property '#{name}' is in several interfaces, the call must name one: " <>
+        quoted(interfaces) <> "."
+    )
+  end
+
+  defp refusal(message, {:write_only, interface, name}) do
+    Message.error(
+      message,
+      @access_denied,
+      "Property '#{name}' on interface '#{interface}' cannot be read."
+    )
+  end
+
+  defp refusal(message, :set_not_supported) do
+    Message.error(message, @not_supported, "Properties cannot be written yet.")
   end
 
   # The text is sd-bus's.
@@ -233,4 +427,6 @@ defmodule DBus.Server.Dispatch do
         "expecting '#{method.in_signature}'."
     )
   end
+
+  defp quoted(names), do: Enum.map_join(names, ", ", &"'#{&1}'")
 end

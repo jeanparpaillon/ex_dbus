@@ -67,6 +67,7 @@ defmodule DBus.IntrospectTest do
                 expected(Holder.Interface),
                 expected(Hello.Interface),
                 expected(Interfaces.Introspectable),
+                expected(Interfaces.Properties),
                 expected(Interfaces.Peer)
               ]}
 
@@ -141,7 +142,9 @@ defmodule DBus.IntrospectTest do
       await_owner(client, name)
       first = walk(client, name, "/")
 
-      above = [expected(Interfaces.Introspectable), expected(Interfaces.Peer)]
+      above =
+        for module <- [Interfaces.Introspectable, Interfaces.Properties, Interfaces.Peer],
+            do: expected(module)
 
       assert [{"/", root}, {"/org", org}, {"/org/example", example}, {_, exdbus}, {@path, node}] =
                first

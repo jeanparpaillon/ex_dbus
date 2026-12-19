@@ -85,7 +85,53 @@ defmodule DBus.ServerDispatchTest do
     def handle_method(member, args, call, state), do: {:reply, [member, args, call], state + 1}
   end
 
+  defmodule Player do
+    use DBus.Interface, name: "org.example.exdbus.Player"
+
+    property "Title", "s", :read
+    property "Volume", "d", :readwrite
+    property "Key", "s", :write
+    property "Shared", "u", :read
+    property "Mixed", "s", :read
+  end
+
+  defmodule Radio do
+    use DBus.Interface, name: "org.example.exdbus.Radio"
+
+    property "Shared", "s", :read
+    property "Mixed", "s", :write
+    property "Station", "s", :read
+
+    method "Get"
+  end
+
+  # Each getter answers with its rank, the interface and the member of its call, unless
+  # the state says what it does instead.
+  defmodule Device do
+    use DBus.Server, interfaces: [Player, Radio, Other]
+
+    @impl true
+    def handle_method(member, args, _call, state), do: {:reply, [member, args], state}
+
+    @impl true
+    def handle_get(name, call, state) do
+      state = %{state | count: state.count + 1}
+
+      case state.does[name] do
+        nil -> {:reply, {state.count, call.interface, call.member}, state}
+        {:error, name, text} -> {:error, name, text, state}
+        {:return, term} -> term
+        {:raise, exception} -> raise exception
+      end
+    end
+  end
+
   @introspectable "org.freedesktop.DBus.Introspectable"
+  @properties "org.freedesktop.DBus.Properties"
+  @player "org.example.exdbus.Player"
+  @radio "org.example.exdbus.Radio"
+  @unknown_property "org.freedesktop.DBus.Error.UnknownProperty"
+  @access_denied "org.freedesktop.DBus.Error.AccessDenied"
   @shapes "org.example.exdbus.Shapes"
   @other "org.example.exdbus.Other"
   @unknown_interface "org.freedesktop.DBus.Error.UnknownInterface"
@@ -193,9 +239,218 @@ defmodule DBus.ServerDispatchTest do
       assert parse(xml) ==
                {"node", [],
                 Enum.map(
-                  [Shapes, Other, DBus.Interfaces.Introspectable, DBus.Interfaces.Peer],
+                  [Shapes, Other] ++
+                    [
+                      DBus.Interfaces.Introspectable,
+                      DBus.Interfaces.Properties,
+                      DBus.Interfaces.Peer
+                    ],
                   &expected/1
                 ) ++ [{"node", [{"name", "a"}], []}, {"node", [{"name", "b"}], []}]}
+    end
+  end
+
+  describe "Get gives" do
+    test "the value of the getter, whose call names the interface of the property" do
+      for {interface, name} <- [{@player, "Title"}, {@player, "Shared"}, {@radio, "Shared"}] do
+        assert get(name, interface: interface) == {:reply, {1, interface, "Get"}, 1}
+      end
+    end
+
+    test "that of the one interface that has the property, when the call names none" do
+      assert get("Station", []) == {:reply, {1, @radio, "Get"}, 1}
+    end
+
+    test "InvalidArgs for other arguments than two strings" do
+      for {signature, args} <- [{"s", ["Title"]}, {"", []}, {"so", [@player, "/a"]}] do
+        opts = [interface: @properties, signature: signature]
+
+        assert {:error, @invalid_args, text, _state} =
+                 Testing.call(Device, device(), "Get", args, opts)
+
+        assert text ==
+                 "Invalid arguments '#{signature}' to call #{@properties}.Get(), expecting 'ss'."
+      end
+    end
+
+    test "UnknownInterface for one that the object does not have" do
+      assert get("Title", interface: "org.example.exdbus.Nope") ==
+               {:error, @unknown_interface, "Unknown interface 'org.example.exdbus.Nope'.", 0}
+    end
+
+    test "UnknownProperty for one that the interface does not have" do
+      assert get("Station", interface: @player) ==
+               {:error, @unknown_property,
+                "Unknown property 'Station' on interface '#{@player}'.", 0}
+
+      assert get("Nope", []) == {:error, @unknown_property, "Unknown property 'Nope'.", 0}
+    end
+
+    test "UnknownProperty for a standard interface" do
+      for interface <- [@introspectable, @properties, "org.freedesktop.DBus.Peer"] do
+        assert {:error, @unknown_property, _text, 0} = get("Title", interface: interface)
+      end
+    end
+
+    test "UnknownProperty, when the call names no interface and several have it" do
+      # One of the two `Mixed` cannot be read: it is not for the library to pick.
+      for name <- ["Shared", "Mixed"] do
+        assert {:error, @unknown_property, text, 0} = get(name, [])
+        assert text =~ "must name one"
+        assert text =~ "'#{@player}', '#{@radio}'"
+      end
+    end
+
+    test "AccessDenied for one that can only be written" do
+      for opts <- [[], [interface: @player]] do
+        assert get("Key", opts) ==
+                 {:error, @access_denied,
+                  "Property 'Key' on interface '#{@player}' cannot be read.", 0}
+      end
+    end
+
+    test "the error of the getter" do
+      busy = {:error, "org.example.Error.Busy", "Come back"}
+      assert get("Title", [], %{"Title" => busy}) == Tuple.insert_at(busy, 3, 1)
+
+      raised = {:raise, TooLong.exception(message: "One name")}
+
+      assert get("Title", [], %{"Title" => raised}) ==
+               {:error, "org.example.Error.TooLong", "One name", 0}
+    end
+
+    test "Failed for any other exception, whose details are only in the log" do
+      raised = {:raise, RuntimeError.exception("the password is hunter2")}
+
+      log =
+        capture_log(fn ->
+          assert get("Title", [], %{"Title" => raised}) ==
+                   {:error, @failed, "The method call failed.", 0}
+        end)
+
+      assert log =~ "The getter of #{@player}.Title on / raised"
+      assert log =~ "the password is hunter2"
+      assert log =~ "server_dispatch_test.exs"
+    end
+
+    test "Failed when the getter returns something else" do
+      for wrong <- [{:noreply, 1}, {:error, "org.example.Error.Busy", :no_text, 1}, "Title"] do
+        log =
+          capture_log(fn ->
+            assert {:error, @failed, _, 0} = get("Title", [], %{"Title" => {:return, wrong}})
+          end)
+
+        assert log =~ "handle_get/3 must return {:reply, value, state}"
+        assert log =~ inspect(wrong)
+      end
+
+      log =
+        capture_log(fn ->
+          wrong = {:error, "too long", "text"}
+          assert {:error, @failed, _, 0} = get("Title", [], %{"Title" => wrong})
+        end)
+
+      assert log =~ "a D-Bus error needs a name"
+    end
+  end
+
+  describe "GetAll gives" do
+    test "what can be read of a contract, each getter after the one before" do
+      assert get_all(interface: @player) ==
+               {:reply,
+                %{
+                  "Title" => {1, @player, "GetAll"},
+                  "Volume" => {2, @player, "GetAll"},
+                  "Shared" => {3, @player, "GetAll"},
+                  "Mixed" => {4, @player, "GetAll"}
+                }, 4}
+    end
+
+    test "nothing for a standard interface, or a contract without properties" do
+      for interface <- [@introspectable, @properties, "org.freedesktop.DBus.Peer", @other] do
+        assert get_all(interface: interface) == {:reply, %{}, 0}
+      end
+    end
+
+    test "the properties of every contract when the call names none, but for shared names" do
+      assert get_all([]) ==
+               {:reply,
+                %{
+                  "Title" => {1, @player, "GetAll"},
+                  "Volume" => {2, @player, "GetAll"},
+                  "Station" => {3, @radio, "GetAll"}
+                }, 3}
+    end
+
+    test "UnknownInterface for any other" do
+      assert get_all(interface: "org.example.exdbus.Nope") ==
+               {:error, @unknown_interface, "Unknown interface 'org.example.exdbus.Nope'.", 0}
+    end
+
+    test "the others when a getter returns an error, and keeps the state it returned" do
+      busy = {:error, "org.example.Error.Busy", "Come back"}
+
+      assert {:reply, values, 4} = get_all([interface: @player], %{"Title" => busy})
+      assert Map.keys(values) == ["Mixed", "Shared", "Volume"]
+      assert {2, _, _} = values["Volume"]
+    end
+
+    test "the others when a getter raises, with the state before it, and logs it" do
+      raised = {:raise, RuntimeError.exception("no paper")}
+
+      log =
+        capture_log(fn ->
+          assert {:reply, values, 3} = get_all([interface: @player], %{"Volume" => raised})
+          assert Map.keys(values) == ["Mixed", "Shared", "Title"]
+          assert {2, _, _} = values["Shared"]
+        end)
+
+      assert log =~ "The getter of #{@player}.Volume on / raised"
+      assert log =~ "no paper"
+    end
+  end
+
+  describe "a call to Properties" do
+    test "that names no interface is first for a method of the application" do
+      assert {:ok, %Call{interface: @radio, member: "Get"}, []} =
+               Dispatch.resolve(Device, nil, received("Get", []))
+
+      opts = [signature: "s", args: [""]]
+
+      assert {{:get_all, [_ | _]}, %Call{interface: @properties}, []} =
+               Dispatch.resolve(Device, nil, received("GetAll", opts))
+    end
+
+    test "is answered with variants of the types of the contract" do
+      opts = [interface: @properties, signature: "ss", args: [@player, "Shared"]]
+      {action, call, []} = Dispatch.resolve(Device, nil, received("Get", opts))
+
+      assert {:reply, [value] = values, _state} =
+               Dispatch.run(
+                 Device,
+                 action,
+                 call,
+                 device(%{"Shared" => {:return, {:reply, 3, 0}}})
+               )
+
+      assert value == Message.dbus_variant(type: :uint32, value: 3)
+      assert Message.signature(Dispatch.reply(call, values)) == "v"
+
+      opts = [interface: @properties, signature: "s", args: [@player]]
+      {_action, call, []} = Dispatch.resolve(Device, nil, received("GetAll", opts))
+      assert Message.signature(Dispatch.reply(call, [%{}])) == "a{sv}"
+    end
+
+    test "has its descriptors closed" do
+      for args <- [[@player, "Title"], [@player, "Nope"]] do
+        opts = [interface: @properties, signature: "ss", args: args, fds: [11]]
+        assert {_action, _call, [11]} = Dispatch.resolve(Device, nil, received("Get", opts))
+      end
+    end
+
+    test "cannot write" do
+      assert {:error, "org.freedesktop.DBus.Error.NotSupported", _text, _state} =
+               Testing.call(Device, device(), "Set", [@player, "Volume", 0.5])
     end
   end
 
@@ -368,6 +623,18 @@ defmodule DBus.ServerDispatchTest do
       Code.compile_string("defmodule DBus.ServerDispatchTest.None do\nuse DBus.Server\nend")
     end
   end
+
+  defp device(does \\ %{}), do: %{count: 0, does: does}
+
+  # With the count for the state.
+  defp get(name, opts, does \\ %{}) do
+    count(Testing.get(Device, device(does), name, opts))
+  end
+
+  defp get_all(opts, does \\ %{}), do: count(Testing.get_all(Device, device(does), opts))
+
+  defp count({:reply, value, state}) when is_map(state), do: {:reply, value, state.count}
+  defp count({:error, name, text, state}), do: {:error, name, text, state.count}
 
   # `:before` stands for the state before the call, when that is what comes back.
   defp run(what) do

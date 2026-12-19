@@ -111,19 +111,20 @@ contract alone, with no standard interface: the file that `gdbus-codegen` or
 ### 3.3 The contracts of the standard interfaces
 
 `DBus.Interfaces.Introspectable` and `DBus.Interfaces.Peer` are `DBus.Interface`
-modules like those of an application (F1.5). #4 adds that of `Properties`.
+modules like those of an application (F1.5). So is `DBus.Interfaces.Properties`, which
+#4 adds ([properties](properties.md)).
 
-Both are listed on every object, since both are answered there.
+They are listed on every object, since they are answered there.
 
 **An application does not declare them.** A server whose `interfaces:` has a
 contract named like one of them does not start, with the reason
 `{:reserved_interface, name}`. `Peer` would never reach it, and two answers to
-`Introspect` would be one too many. `Properties` becomes reserved with #4.
+`Introspect` would be one too many. `Properties` is reserved with #4.
 
 ### 3.4 A served object answers
 
 `DBus.Server.Dispatch` looks a call up in the contracts of the application, then
-in `Introspectable`.
+in `Introspectable`, then in `Properties` since #4.
 
 | The call | Answer |
 |---|---|
@@ -165,7 +166,7 @@ connection uses only for a path that nothing else exports:
 
 | The path of the call | Answer |
 |---|---|
-| has exported paths below it | as an object with no contract of its own: `Introspect` gives its children and the standard interfaces; anything else, `UnknownInterface` or `UnknownMethod` |
+| has exported paths below it | as an object with no contract of its own: `Introspect` gives its children and the standard interfaces; `GetAll` of `Properties`, since #4, gives none; anything else is refused |
 | has none | `UnknownObject`, with the text the connection gives, from the same `:dbus_error.unknown_object/1` |
 
 - The rule for the first row is `DBus.Server.Dispatch` with no contract, not a

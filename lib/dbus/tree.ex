@@ -67,6 +67,11 @@ defmodule DBus.Tree do
       {:refused, error, unclaimed} ->
         Reply.close(unclaimed)
         Reply.send(conn, message, error)
+
+      # `GetAll`, of no property.
+      {action, call, unclaimed} ->
+        Reply.close(unclaimed)
+        Reply.run(__MODULE__, action, call, nil)
     end
   end
 end

@@ -60,8 +60,8 @@ defmodule DBus.Interface do
       property or on the interface: the library writes it, from `emits_changed:`;
     * a type with an `h`: a property cannot hold a file descriptor.
 
-  `DBus.Server` does not serve the properties of a contract yet: they are declared,
-  and listed in its XML.
+  `c:DBus.Server.handle_get/3` gives their values. Writing one is not there yet, nor
+  is telling a client that it changed.
 
   ## XML
 
