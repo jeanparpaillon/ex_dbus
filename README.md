@@ -9,8 +9,8 @@ native implementation of the protocol: there is no binding to `libdbus`.
 
 ## Status
 
-This is a rewrite in progress. Serving methods works, and is what this page
-shows. The [last section on serving](#not-there-yet) says what is missing.
+This is a rewrite in progress. Serving methods and properties works, and is what
+this page shows. The [last section on serving](#not-there-yet) says what is missing.
 
 It is not on Hex: the `ex_dbus` 0.1 found there is the previous API, which has
 nothing in common with this one.
@@ -32,12 +32,14 @@ For `mix format` to keep the declarations below without parentheses, add
 
 ## Serving an object
 
-It takes three modules. The **contract** is the interface: its methods, with
-the types of their arguments as D-Bus writes them.
+It takes three modules. The **contract** is the interface: its properties and
+its methods, with their types as D-Bus writes them.
 
 ```elixir
 defmodule Hello.Interface do
   use DBus.Interface, name: "org.example.Hello"
+
+  property "Greeting", "s", :readwrite
 
   method "SayHello" do
     arg "name", "s", :in
@@ -48,7 +50,8 @@ end
 
 The **server** implements it. It is a process that serves one object path, and
 has a state, as a `GenServer` does. A handler gets the arguments as a list, and
-returns the values of the reply as another.
+returns the values of the reply as another. A property has a getter, and a setter
+if it can be written.
 
 ```elixir
 defmodule Hello.Server do
@@ -61,6 +64,12 @@ defmodule Hello.Server do
   def handle_method("SayHello", [name], _call, state) do
     {:reply, ["#{state.greeting} #{name}"], state}
   end
+
+  @impl true
+  def handle_get("Greeting", _call, state), do: {:reply, state.greeting, state}
+
+  @impl true
+  def handle_set("Greeting", value, _call, state), do: {:ok, %{state | greeting: value}}
 end
 ```
 
@@ -108,8 +117,21 @@ to a tool that asks, with nothing to add:
 busctl --user introspect org.example.Hello /org/example/Hello
 ```
 
-It lists `.SayHello` under `org.example.Hello`. `busctl --user tree org.example.Hello`
-and D-Feet find the object by its name alone.
+It lists `.SayHello` and `.Greeting`, with its value, under `org.example.Hello`.
+`busctl --user tree org.example.Hello` and D-Feet find the object by its name alone.
+
+A client reads the property:
+
+```sh
+busctl --user get-property org.example.Hello /org/example/Hello org.example.Hello Greeting
+```
+
+It prints `s "Hi"`. A client changes it too, and the next call of `SayHello` replies
+`"Hey Ada"`:
+
+```sh
+busctl --user set-property org.example.Hello /org/example/Hello org.example.Hello Greeting s Hey
+```
 
 A handler that takes its time delays the calls to its object only. A server that
 crashes is started again without the others. When the connection is lost, the
@@ -118,21 +140,27 @@ service stops, and its supervisor starts it again on the new one. See
 
 ### Who answers what
 
-A handler only sees a call that fits the contract. The others are answered for
-it, and the object goes on serving.
+A handler, a getter or a setter only sees a call that fits the contract. The others
+are answered for it, and the object goes on serving.
 
 | The call | The caller gets | Answered by |
 |---|---|---|
 | is to a name that nobody owns | `ServiceUnknown` | the bus |
 | is to `org.freedesktop.DBus.Peer` (`Ping`, `GetMachineId`), on any path | its reply | the connection |
 | is to a path that leads to no object | `UnknownObject` | `DBus` |
-| is to a path above an object, such as `/org` | the names below it for `Introspect`, `UnknownInterface` or `UnknownMethod` for the rest | `DBus` |
+| is to a path above an object, such as `/org` | the names below it for `Introspect`, no property for `GetAll`, an error for the rest | `DBus` |
 | is to `org.freedesktop.DBus.Introspectable` (`Introspect`) | the contracts of the object, as XML | the server |
 | names an interface the object does not have | `UnknownInterface` | the server |
 | names a method the interface does not have | `UnknownMethod` | the server |
 | names no interface, and several of the object have the method | `UnknownMethod` | the server |
 | has arguments of other types than the contract | `InvalidArgs` | the server |
-| fits the contract | what the handler answers | the handler |
+| reads or writes a property the interface does not have | `UnknownProperty` | the server |
+| reads or writes a property without its interface, and several of the object have it | `UnknownProperty` | the server |
+| reads a property that is `:write` | `AccessDenied` | the server |
+| writes a property that is `:read` | `PropertyReadOnly` | the server |
+| writes a property with a value of another type, even if it fits | `InvalidArgs` | the server |
+| reads all the properties of an interface (`GetAll`) | those that can be read, but for the ones whose getter fails | the server, from its getters |
+| fits the contract | what the handler, the getter or the setter answers | the handler |
 | fits it, and the handler raises an exception | `Failed`, and the exception is logged | the server |
 | fits it, and the handler returns values that do not | `Failed`, and the reason is logged | the server |
 
@@ -185,19 +213,34 @@ test "greets" do
 end
 ```
 
+`get/4` reads a property, and `set/5` writes one, under the same checks.
+
+```elixir
+test "has a greeting that a client can change" do
+  assert {:ok, state} =
+           DBus.Server.Testing.set(Hello.Server, %{greeting: "Hi"}, "Greeting", "Hey")
+
+  assert {:reply, "Hey", _state} = DBus.Server.Testing.get(Hello.Server, state, "Greeting")
+end
+```
+
 ### Not there yet
 
 | What | Issue |
 |---|---|
-| Properties | [#4](https://github.com/jeanparpaillon/ex_dbus/issues/4) |
-| Signals sent by a server | [#5](https://github.com/jeanparpaillon/ex_dbus/issues/5) |
+| Signals sent by a server, the one that announces a change of property included | [#5](https://github.com/jeanparpaillon/ex_dbus/issues/5) |
 | Releasing the name, and knowing that it was lost | [#6](https://github.com/jeanparpaillon/ex_dbus/issues/6) |
 | Calling the service of another program through its contract | [#8](https://github.com/jeanparpaillon/ex_dbus/issues/8) |
 | Receiving the signals of another program | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
 
+Until #5, a property that changes is announced to nobody, and yet its object says, when
+introspected, that it is: a client may then keep a value that is no longer the right
+one. A property declared with `emits_changed: false` does not say so.
+
 The design is in [the API design](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md),
-[the design of method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md) and
-[that of introspection](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/introspection.md).
+[the design of method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md),
+[that of introspection](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/introspection.md) and
+[that of properties](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/properties.md).
 
 ## Running the tests
 

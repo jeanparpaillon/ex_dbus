@@ -220,7 +220,9 @@ tests.
 - **F3.1** Declarative `object path, server, args`. The service supervises its
   servers, and the connection delivers each call to the server of its path.
 - **F3.2** `Introspectable` and `Properties` served by ex_dbus for every
-  exported object. `GetAll` calls `handle_get/3` once per readable property.
+  exported object. `GetAll` calls `handle_get/3` once per readable property, and
+  leaves out those whose getter fails and, when no interface is named, a name that
+  several contracts have.
   `Peer` is erlang-dbus's (erlang-dbus#51).
 - **F3.3** Name ownership. Objects are exported first and the name is requested
   last. `RequestName` flags are options. An `in_queue` reply is reported as

@@ -34,6 +34,12 @@ defmodule DBus.IntrospectTest do
     end
 
     def handle_method("SayHello", [name], _call, test), do: {:reply, ["Hello #{name}"], test}
+
+    @impl true
+    def handle_get("Greeting", _call, test), do: {:reply, "Hello", test}
+
+    @impl true
+    def handle_set("Greeting", _value, _call, test), do: {:ok, test}
   end
 
   defmodule Here do

@@ -6,6 +6,8 @@ defmodule Hello.Interface do
   @moduledoc false
   use DBus.Interface, name: "org.example.Hello"
 
+  property "Greeting", "s", :readwrite
+
   method "SayHello" do
     arg "name", "s", :in
     arg "message", "s", :out
@@ -23,4 +25,10 @@ defmodule Hello.Server do
   def handle_method("SayHello", [name], _call, state) do
     {:reply, ["#{state.greeting} #{name}"], state}
   end
+
+  @impl true
+  def handle_get("Greeting", _call, state), do: {:reply, state.greeting, state}
+
+  @impl true
+  def handle_set("Greeting", value, _call, state), do: {:ok, %{state | greeting: value}}
 end

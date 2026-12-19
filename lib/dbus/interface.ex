@@ -196,8 +196,13 @@ defmodule DBus.Interface do
   end
 
   @doc """
-  Returns the property of a contract with a given name, or `:error`, as
-  `fetch_method/2` does a method.
+  Returns the property of a contract with a given name.
+
+      iex> {:ok, property} = DBus.Interface.fetch_property(Hello.Interface, "Greeting")
+      iex> {property.type, property.access}
+      {"s", :readwrite}
+      iex> DBus.Interface.fetch_property(Hello.Interface, "SayHello")
+      :error
   """
   @spec fetch_property(module(), name :: String.t()) :: {:ok, Property.t()} | :error
   def fetch_property(module, name) do
@@ -220,6 +225,7 @@ defmodule DBus.Interface do
             <arg name="name" type="s" direction="in"/>
             <arg name="message" type="s" direction="out"/>
           </method>
+          <property name="Greeting" type="s" access="readwrite"/>
         </interface>
       </node>
       \"\"\"

@@ -42,8 +42,9 @@ defmodule DBus.ExampleTest.Bus do
   @moduletag :dbus_send
   @moduletag :busctl
 
-  test "the commands of the README start the example and call it", %{client: client} do
-    [run, call, introspect] = Readme.blocks("sh")
+  test "the commands of the README start the example, call it, and change its property",
+       %{client: client} do
+    [run, call, introspect, get, set] = Readme.blocks("sh")
 
     :ok = Connection.subscribe(client.conn)
     rule = [type: :signal, member: "NameOwnerChanged", arg: {0, "org.example.Hello"}]
@@ -53,12 +54,23 @@ defmodule DBus.ExampleTest.Bus do
 
     # Again once the service has started: the script must not end behind it.
     for _call <- 1..3 do
-      {output, status} = System.cmd("sh", ["-c", call], stderr_to_stdout: true)
-      assert {status, output =~ ~s(string "Hi Ada")} == {0, true}, output
+      assert sh(call) =~ ~s(string "Hi Ada")
     end
 
-    {output, status} = System.cmd("sh", ["-c", introspect], stderr_to_stdout: true)
-    assert {status, output =~ ~r/^\.SayHello +method /m} == {0, true}, output
+    output = sh(introspect)
+    assert output =~ ~r/^\.SayHello +method /m
+    assert output =~ ~r/^\.Greeting +property +s +"Hi" +emits-change writable/m
+
+    assert sh(get) == ~s(s "Hi"\n)
+    assert sh(set) == ""
+    assert sh(get) == ~s(s "Hey"\n)
+    assert sh(call) =~ ~s(string "Hey Ada")
+  end
+
+  defp sh(command) do
+    {output, status} = System.cmd("sh", ["-c", command], stderr_to_stdout: true)
+    assert status == 0, output
+    output
   end
 
   # `exec`, for the process of the port to be the VM, and not a shell that would

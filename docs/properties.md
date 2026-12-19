@@ -3,8 +3,7 @@
 **Feature:** [#4](https://github.com/jeanparpaillon/ex_dbus/issues/4),
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repositories:** ex_dbus, and one task in erlang-dbus
-([plan](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/plans/properties.md))
-**State:** agreed on 2026-12-19. Tasks 8.11 to 8.13 of §9 are implemented: all of §3.
+**State:** agreed on 2026-12-19, and implemented.
 Baseline: ex_dbus `next` at `869a69f`, erlang-dbus `next` at `6dd85b1`
 
 This is the design of F1.4, of the properties of F1.1 and F2.1, and of the
