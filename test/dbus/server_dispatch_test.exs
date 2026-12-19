@@ -33,6 +33,10 @@ defmodule DBus.ServerDispatchTest do
       arg "named", "a{sh}", :in
     end
 
+    method "Open" do
+      arg "opened", "a{sh}", :out
+    end
+
     method "Shared"
   end
 
@@ -271,13 +275,15 @@ defmodule DBus.ServerDispatchTest do
     test "when it names the interface of the method" do
       for interface <- [@shapes, @other] do
         message = received("Shared", interface: interface)
-        assert {:ok, %Call{interface: ^interface}, []} = Dispatch.resolve(Mirror, self(), message)
+
+        assert {{:method, [], []}, %Call{interface: ^interface}, []} =
+                 Dispatch.resolve(Mirror, self(), message)
       end
     end
 
     test "when it names no interface and exactly one has the method" do
       message = received("None", [])
-      assert {:ok, %Call{} = call, []} = Dispatch.resolve(Mirror, self(), message)
+      assert {{:method, [], []}, %Call{} = call, []} = Dispatch.resolve(Mirror, self(), message)
 
       assert call.interface == @shapes
       assert call.member == "None"
@@ -307,7 +313,7 @@ defmodule DBus.ServerDispatchTest do
     end
 
     test "but not when it names none and the application has one" do
-      assert {:ok, %Call{interface: "org.example.exdbus.OwnIntrospect"}, []} =
+      assert {{:method, [], []}, %Call{interface: "org.example.exdbus.OwnIntrospect"}, []} =
                Dispatch.resolve(OwnMirror, self(), received("Introspect", []))
     end
 
@@ -501,7 +507,7 @@ defmodule DBus.ServerDispatchTest do
 
   describe "a call to Properties" do
     test "that names no interface is first for a method of the application" do
-      assert {:ok, %Call{interface: @radio, member: "Get"}, []} =
+      assert {{:method, [], []}, %Call{interface: @radio, member: "Get"}, []} =
                Dispatch.resolve(Device, nil, received("Get", []))
 
       opts = [signature: "s", args: [""]]
@@ -682,7 +688,7 @@ defmodule DBus.ServerDispatchTest do
 
   test "the reply has the types of the contract, and answers the call" do
     message = received("Several", signature: "sa{sv}", args: ["a", %{}])
-    {:ok, call, []} = Dispatch.resolve(Mirror, nil, message)
+    {{:method, _args, []}, call, []} = Dispatch.resolve(Mirror, nil, message)
     reply = Dispatch.reply(call, ["a", 3])
 
     assert Message.type(reply) == :method_return
@@ -765,17 +771,33 @@ defmodule DBus.ServerDispatchTest do
   end
 
   describe "the descriptors of a call" do
-    test "are the handler's when the contract has some, at any depth" do
-      message = received("Descriptors", signature: "a{sh}", args: [%{"a" => 0}], fds: [11, 12])
-      assert {:ok, call, []} = Dispatch.resolve(Mirror, nil, message)
-      assert Message.fd(0, call.message) == {:ok, 11}
+    test "are in the arguments of the handler, and those that are not are to be closed" do
+      message = received("Descriptors", signature: "a{sh}", args: [%{"a" => 1}], fds: [11, 12])
+      assert {{:method, args, [12]} = action, call, [11]} = Dispatch.resolve(Mirror, nil, message)
+      assert args == [%{"a" => 12}]
+
+      # Where it would find the numbers of descriptors that are closed.
+      assert Message.fd(0, call.message) == {:error, {:bad_fd_index, 0}}
+
+      assert {:reply, ["Descriptors", ^args, ^call], 1} = Dispatch.run(Mirror, action, call, 0)
     end
 
-    test "are to be closed, and out of the handler's reach, when it has none" do
-      assert {:ok, call, [11, 12]} =
+    test "are to be closed, and out of the handler's reach, when the contract has none" do
+      assert {{:method, [], []}, call, [11, 12]} =
                Dispatch.resolve(Mirror, nil, received("None", fds: [11, 12]))
 
       assert Message.fd(0, call.message) == {:error, {:bad_fd_index, 0}}
+    end
+
+    test "are to be closed when an index has none, and no handler sees the call" do
+      message = received("Descriptors", signature: "a{sh}", args: [%{"a" => 2}], fds: [11, 12])
+      assert {:refused, error, [11, 12]} = Dispatch.resolve(Mirror, nil, message)
+      assert Message.error_name(error) == @invalid_args
+
+      assert Message.args(error) == [
+               "Invalid arguments to call org.example.exdbus.Shapes.Descriptors(): " <>
+                 "no file descriptor of index 2."
+             ]
     end
 
     test "are to be closed when the call is refused" do
@@ -791,7 +813,22 @@ defmodule DBus.ServerDispatchTest do
     end
   end
 
+  test "the descriptors of a reply go with it" do
+    {{:method, [], []}, call, []} = Dispatch.resolve(Mirror, nil, received("Open", []))
+    reply = Dispatch.reply(call, [%{"a" => 11}])
+    assert Message.args(reply) == [%{"a" => 0}]
+    assert Message.dbus_message(reply, :fds) == [11]
+  end
+
   describe "DBus.Server.Testing.call/5" do
+    test "gives descriptors to the handler as they are, and returns them so" do
+      assert {:reply, ["Descriptors", [%{"a" => 11, "b" => 11}], _call], 2} =
+               Testing.call(Mirror, 1, "Descriptors", [%{"a" => 11, "b" => 11}])
+
+      echo = {:return, {:reply, [11], :state}}
+      assert Testing.call(Refuser, {:before, echo}, "Shared", []) == {:reply, [11], :state}
+    end
+
     test "returns what the handler did" do
       state = %{greeting: "Hi"}
       assert Testing.call(Hello.Server, state, "SayHello", ["Ada"]) == {:reply, ["Hi Ada"], state}

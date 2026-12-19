@@ -133,10 +133,33 @@ defmodule DBus.Server do
 
   ## File descriptors
 
-  The descriptors of a call are the handler's if the contract has an `h` among
-  the `:in` arguments: it reads them with `DBus.Message.fd/2` on `call.message`,
-  and closes them. In any other case the server closes them, a caller being free
-  to attach some to any call. An `h` inside of a variant does not count.
+  The value of an `h` is the file descriptor, in the arguments of a handler and in the
+  values that it returns, also inside of an array, a structure or a dictionary.
+
+  **A handler closes none of them.** The library closes those that it was given and those
+  that it returned once the call is answered, whatever the handler did, and also when it
+  raised. So a handler that goes on using one makes a copy, with `:dbus_fd.dup/1`, which it
+  closes when it is done:
+
+      def handle_method("Log", [fd], _call, state) do
+        {:ok, copy} = :dbus_fd.dup(fd)
+        {:reply, [], %{state | logs: [copy | state.logs]}}
+      end
+
+      def handle_method("Open", [], _call, state) do
+        {:ok, fd} = :socket.getopt(state.socket, {:otp, :fd})
+        {:ok, copy} = :dbus_fd.dup(fd)
+        {:reply, [copy], state}
+      end
+
+  The descriptor of a socket, as in the second, is always to be copied: the socket still
+  uses it. So is one that a handler that returns `{:noreply, state}` leaves to a task.
+
+  `reply/2` closes nothing: what is given to it stays with the process that calls, which
+  closes it afterwards.
+
+  A caller is free to attach descriptors to any call. Those that no `h` of the contract
+  stands for are closed before the handler runs, one inside of a variant included.
 
   ## Lifetime
 
@@ -173,7 +196,8 @@ defmodule DBus.Server do
   Handles a call to a method of the contracts.
 
   `args` has one element per `:in` argument, and `values` one per `:out` argument:
-  `[]` for a method that returns nothing, which is still answered.
+  `[]` for a method that returns nothing, which is still answered. The file descriptors in
+  either are closed by the library, as the module documentation says.
 
   `{:error, name, message, state}` answers with an error, whose name is formed as
   `DBus.Error` says. `{:noreply, state}` answers nothing now: see `reply/2`.
@@ -277,6 +301,8 @@ defmodule DBus.Server do
   `{:error, reason}` says that nothing was sent: `{:marshal, reason}` for values
   that do not fit the contract, and the call can still be answered. The result is
   `:ok`, and nothing is sent, for a call that asked for no reply.
+
+  File descriptors are left open: they are closed by who calls this, when it returns.
   """
   @spec reply(Call.t(), values :: [term()]) :: :ok | {:error, reason :: term()}
   def reply(%Call{} = call, values) when is_list(values) do

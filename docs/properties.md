@@ -118,8 +118,8 @@ type that is not one complete type, a name declared twice):
 - **the annotation `org.freedesktop.DBus.Property.EmitsChangedSignal` written by
   hand**, on a property or on the interface. It would say something else than what the
   library does. The text names `emits_changed:`;
-- **a type with an `h`.** A reply of a handler carries no descriptor, so a getter
-  has no way to give one.
+- **a type with an `h`.** The value of a property is in a variant, and is sent to every
+  client when it changes: nobody could say whose the descriptor is.
 
 `.formatter.exs` exports `property` with 3, 4 and 5 arguments.
 

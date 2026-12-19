@@ -252,6 +252,9 @@ defmodule DBus.Message do
 
   The value is an index in the descriptors that come with the message. A
   descriptor belongs to the process that received the message, which closes it.
+
+  This is for a message that is read by hand. A handler of a `DBus.Server` has the
+  descriptors in its arguments, and its `call.message` has none.
   """
   @spec fd(index :: non_neg_integer(), t()) ::
           {:ok, non_neg_integer()} | {:error, {:bad_fd_index, term()}}

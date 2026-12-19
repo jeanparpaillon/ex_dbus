@@ -48,8 +48,9 @@ library writes and reads the indexes, in one internal module that walks the valu
 - **Sending:** each `h` adds its descriptor to the list, also when it is there already, so that each
   one that arrives can be closed on its own. A value that does not fit its type is left for
   erlang-dbus to refuse, as `{:marshal, reason}`.
-- **Receiving:** two `h` may have the same index. The second gets a duplicate, or a program that
-  closes both would close one number twice, which may be another file by then.
+- **Receiving:** two `h` may have the same index. For a client, the second gets a duplicate, or a
+  program that closes both would close one number twice, which may be another file by then. A handler
+  closes nothing (§3.2), and gets the same number twice.
 - **Descriptors that no `h` of the contract stands for are closed at once.** That includes one inside
   of a variant.
 - **An index without a descriptor** never reaches the application (§3.2, §3.3).
@@ -74,6 +75,8 @@ contract, and when the caller asked for no reply.
 - To return one that it goes on using, it returns a copy. The descriptor of a socket,
   `:socket.getopt(socket, {:otp, :fd})`, is always such a one: the VM uses it.
 - To return one that came with the call is fine: it is closed once.
+- In values that do not fit the contract, only what is in the place of an `h` is known to be a
+  descriptor. What a handler returns beyond the last type, or not in a list, is not closed.
 - `call.message` has no descriptor any more, so `DBus.Message.fd/2` finds none.
 
 A call with an index that has no descriptor gets `InvalidArgs`, and no handler sees it.

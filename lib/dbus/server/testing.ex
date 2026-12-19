@@ -22,6 +22,7 @@ defmodule DBus.Server.Testing do
 
   One that has a destination is `{:dbus_signal, interface, name, args, destination}`.
   """
+  alias DBus.Descriptors
   alias DBus.Message
   alias DBus.Server.Dispatch
   alias DBus.Server.Emitter
@@ -58,6 +59,9 @@ defmodule DBus.Server.Testing do
   Values are returned as they are: whether they fit the contract is seen only
   when a server sends them.
 
+  File descriptors are given to the handler and returned as they are too, and none is
+  closed: they are the test's. An object would be given a copy.
+
   Options:
 
     * `:interface` - the interface the call names. By default it names none, and
@@ -78,14 +82,17 @@ defmodule DBus.Server.Testing do
   def call(module, state, member, args, opts \\ []) do
     opts = Keyword.validate!(opts, [:interface, :signature, path: "/", sender: ":1.0"])
     {signature, args} = typed_args(module, member, args, opts)
+    types = Message.parse_signature!(signature)
+    {args, fds} = Descriptors.take(types, args)
 
     message =
       opts[:path]
       |> Message.method_call(member,
         interface: opts[:interface],
-        signature: signature,
+        signature: types,
         args: args
       )
+      |> Message.dbus_message(fds: fds)
       |> deliver(member)
 
     case Dispatch.resolve(module, nil, message) do
@@ -241,7 +248,8 @@ defmodule DBus.Server.Testing do
   # connection: a variant, for one, is then its bare value.
   defp deliver(message, member) do
     binary = :dbus_marshaller.marshal_message(:dbus_message.set_serial(1, message))
-    {:ok, [delivered], ""} = :dbus_marshaller.unmarshal_data(binary)
+    fds = Message.dbus_message(message, :fds)
+    {:ok, [delivered], "", []} = :dbus_marshaller.unmarshal_data(binary, fds)
     delivered
   rescue
     ErlangError ->

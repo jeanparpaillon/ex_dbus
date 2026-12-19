@@ -3,6 +3,8 @@ defmodule DBus.ServerTest do
 
   import ExUnit.CaptureLog
 
+  require DBus.Message
+
   alias DBus.Message
   alias DBus.Server
 
@@ -21,6 +23,12 @@ defmodule DBus.ServerTest do
 
     method "Write" do
       arg "to", "h", :in
+    end
+
+    method "Pass" do
+      arg "how", "s", :in
+      arg "fd", "h", :in
+      arg "fds", "ah", :out
     end
 
     method "Disconnect"
@@ -50,13 +58,14 @@ defmodule DBus.ServerTest do
     def handle_method("TooMany", [], _call, state), do: {:reply, ["one"], state}
     def handle_method("WrongType", [], _call, state), do: {:reply, ["one"], state}
 
-    def handle_method("Write", [index], call, state) do
-      {:ok, fd} = DBus.Message.fd(index, call.message)
-      {:ok, socket} = :socket.open(fd)
-      :ok = :socket.send(socket, "from the handler")
-      :ok = :socket.close(socket)
-      :ok = :dbus_fd.close(fd)
+    def handle_method("Write", [fd], _call, state) do
+      :ok = DBus.BusCase.write(fd, "from the handler")
       {:reply, [], state}
+    end
+
+    def handle_method("Pass", [how, fd], call, state) do
+      {:ok, copy} = :dbus_fd.dup(fd)
+      pass(how, fd, copy, call, state)
     end
 
     def handle_method("Disconnect", [], call, state) do
@@ -81,6 +90,35 @@ defmodule DBus.ServerTest do
     def handle_method("Later", [], call, state) do
       send(state.test, {:later, call})
       {:noreply, state}
+    end
+
+    defp pass("given", fd, copy, _call, state), do: {:reply, [[fd]], keep(state, copy)}
+    defp pass("copy", _fd, copy, _call, state), do: {:reply, [[copy]], state}
+    defp pass("both, twice", fd, copy, _call, state), do: {:reply, [[copy, fd, copy, fd]], state}
+
+    defp pass("too many", _fd, copy, _call, state) do
+      {:reply, [List.duplicate(copy, 17)], state}
+    end
+
+    defp pass("misfit", _fd, copy, _call, state), do: {:reply, [[copy, "a"]], state}
+
+    defp pass("refuse", _fd, copy, _call, state) do
+      {:error, "org.example.exdbus.Error.Returned", "no", keep(state, copy)}
+    end
+
+    defp pass("raise", _fd, copy, _call, state), do: raise("after #{inspect(keep(state, copy))}")
+    defp pass("throw", _fd, copy, _call, state), do: throw(keep(state, copy))
+    defp pass("exit", _fd, copy, _call, state), do: exit({:shutdown, keep(state, copy)})
+
+    defp pass("later", _fd, copy, call, state) do
+      send(state.test, {:later, call, copy})
+      {:noreply, state}
+    end
+
+    # The copy is the test's, which closes it.
+    defp keep(state, copy) do
+      send(state.test, {:kept, copy})
+      state
     end
 
     @impl true
@@ -453,13 +491,128 @@ defmodule DBus.ServerTest do
       assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
     end
 
-    test "are the handler's when the contract has some", %{client: client, name: name} do
+    test "are closed when an index has none", %{client: client, name: name} do
+      start_server(Probe, self())
+
+      assert {{:error, {"org.freedesktop.DBus.Error.InvalidArgs", _text}}, other_end} =
+               call_with_socket(client, name, @path, @probe, "Write", signature: "h", args: [1])
+
+      assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
+    end
+
+    test "are for the handler to use, and closed after it", %{client: client, name: name} do
       start_server(Probe, self())
 
       assert {{:ok, :undefined}, other_end} =
                call_with_socket(client, name, @path, @probe, "Write", signature: "h", args: [0])
 
       assert :socket.recv(other_end, 16, 5_000) == {:ok, "from the handler"}
+      assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
+    end
+  end
+
+  # The handler makes a copy of what it is given. It returns it, for the library to close,
+  # or gives it to the test.
+  describe "the descriptors that a handler has" do
+    setup do
+      start_server(Probe, self())
+      :ok
+    end
+
+    test "are closed once it has returned them", %{client: client, name: name} do
+      for {how, count} <- [{"given", 1}, {"copy", 1}, {"both, twice", 4}] do
+        {{:ok, reply}, other_end} = pass(client, name, how)
+        fds = Message.dbus_message(reply, :fds)
+        assert Message.args(reply) == [Enum.to_list(0..(count - 1))]
+        assert length(Enum.uniq(fds)) == count
+
+        close_kept(how == "given")
+
+        # What the client has is its own.
+        for fd <- fds do
+          assert :ok = write(fd, "from the client")
+          assert :ok = :dbus_fd.close(fd)
+          assert :socket.recv(other_end, 15, 5_000) == {:ok, "from the client"}
+        end
+
+        assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
+      end
+    end
+
+    test "are closed when its reply cannot be sent", %{client: client, name: name} do
+      for how <- ["too many", "misfit"] do
+        assert {{:error, {"org.freedesktop.DBus.Error.Failed", _}}, other_end} =
+                 pass(client, name, how)
+
+        assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
+      end
+    end
+
+    test "are closed when it refuses or raises", %{client: client, name: name} do
+      for how <- ["refuse", "raise"] do
+        assert {{:error, {_name, _text}}, other_end} = pass(client, name, how)
+        close_kept()
+        assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
+      end
+    end
+
+    test "are closed when no reply is asked for", %{client: client, name: name} do
+      for how <- ["given", "copy"] do
+        other_end = send_with_socket(client, pass_message(name, how, no_reply_expected: true))
+        close_kept(how == "given")
+        assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
+      end
+    end
+
+    test "are still open in a copy, for who answers later", %{client: client, name: name} do
+      other_end = send_with_socket(client, pass_message(name, "later", []))
+      assert_receive {:later, call, copy}, 5_000
+
+      assert :ok = Server.reply(call, [[copy]])
+      assert_receive {:dbus, _conn, :method_return, _serial, reply}, 5_000
+      assert [fd] = Message.dbus_message(reply, :fds)
+      assert :ok = :dbus_fd.close(fd)
+
+      # `reply/2` closes nothing.
+      assert :ok = write(copy, "afterwards")
+      assert :socket.recv(other_end, 10, 5_000) == {:ok, "afterwards"}
+      assert :ok = :dbus_fd.close(copy)
+      assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
+
+      assert Server.reply(call, [[copy]]) == {:error, :ebadf}
+    end
+  end
+
+  for how <- ["throw", "exit"] do
+    test "the descriptors of a handler are closed when it stops with #{how}", context do
+      ref = Process.monitor(start_server(Probe, self()))
+      message = pass_message(context.name, unquote(how), no_reply_expected: true)
+      other_end = send_with_socket(context.client, message)
+      close_kept()
+      assert_receive {:DOWN, ^ref, _, _, _reason}, 5_000
+      assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
+    end
+  end
+
+  # As `call_with_socket/6`, with the whole reply.
+  defp pass(client, name, how) do
+    {given, other_end} = socket_pair()
+    {:ok, fd} = :socket.getopt(given, {:otp, :fd})
+    message = name |> pass_message(how, []) |> Message.dbus_message(fds: [fd])
+    result = DBus.RPC.call_message(client.conn, message, 5_000)
+    :ok = :socket.close(given)
+    {result, other_end}
+  end
+
+  defp pass_message(name, how, opts) do
+    call = [interface: @probe, destination: name, signature: "sh", args: [how, 0]]
+    Message.method_call(@path, "Pass", call ++ opts)
+  end
+
+  defp close_kept(kept? \\ true) do
+    if kept? do
+      assert_receive {:kept, copy}, 5_000
+      assert :ok = :dbus_fd.close(copy)
     end
   end
 

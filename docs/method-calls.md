@@ -269,13 +269,14 @@ return decides the reply:
   the second. Neither is recorded: the server keeps no list of the calls it
   deferred.
 - **File descriptors.** A call may carry descriptors, and they belong to
-  the process that received it. The server closes them all, with
-  `:dbus_fd.close/1`, for a call it answers by itself and for a call whose
-  contract has no `h` among its `:in` arguments. Otherwise they are the
-  handler's, read with `DBus.Message.fd/2` on `call.message`. Without this,
+  the process that received it. Those that an `h` of the contract stands for
+  are in the arguments of the handler, and are closed once the call is
+  answered, with those that the handler returned
+  ([file descriptors](file-descriptors.md), §3.2). The server closes the
+  others, and all of them for a call that it answers by itself. Without this,
   a peer that attaches descriptors to every call would exhaust those of the
-  VM. They are closed before the handler runs, which may not return, and are
-  taken out of `call.message`, where their numbers would soon be those of
+  VM. They are closed before the handler runs, which may not return.
+  `call.message` has none, since their numbers would soon be those of
   other files. An `h` inside of a variant does not count: a decoded variant
   is its bare value, and nothing tells that index from a number.
 - **A connection that ends while a handler runs** does not crash the server

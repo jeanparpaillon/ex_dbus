@@ -11,6 +11,7 @@ defmodule DBus.Server.Reply do
   alias DBus.Server.Dispatch
 
   require Logger
+  require Message
 
   @failed "org.freedesktop.DBus.Error.Failed"
 
@@ -53,12 +54,19 @@ defmodule DBus.Server.Reply do
   @doc """
   Runs what a call was found to be, as `DBus.Server.Dispatch.run/4` does, sends the
   answer, and returns the new state.
+
+  The file descriptors that the handler was given are closed, and those that it returned,
+  whatever becomes of the call.
   """
   @spec run(module(), Dispatch.action(), DBus.Call.t(), state) :: state when state: term()
   def run(module, action, call, state) do
     case Dispatch.run(module, action, call, state) do
       {:reply, values, state} ->
-        send(call.conn, call.message, Dispatch.reply(call, values))
+        reply = Dispatch.reply(call, values)
+        send(call.conn, call.message, reply)
+        # Sending one gives a copy. The handler may return one that it was given, or the
+        # same one twice: a number is closed once, since another file may have it next.
+        close(Enum.uniq(Message.dbus_message(reply, :fds)) -- Dispatch.given(action))
         state
 
       {:error, name, text, state} ->
@@ -68,6 +76,9 @@ defmodule DBus.Server.Reply do
       {:noreply, state} ->
         state
     end
+  after
+    # Also when the handler exits or throws, which stops the server and not the VM.
+    close(Dispatch.given(action))
   end
 
   @doc """
@@ -95,7 +106,7 @@ defmodule DBus.Server.Reply do
   end
 
   @doc """
-  Closes descriptors that came with a call, and that nobody will read.
+  Closes file descriptors that nobody will use.
   """
   @spec close([non_neg_integer()]) :: :ok
   def close(fds), do: Enum.each(fds, &:dbus_fd.close/1)

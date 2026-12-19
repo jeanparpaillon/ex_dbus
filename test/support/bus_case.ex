@@ -113,6 +113,16 @@ defmodule DBus.BusCase do
   end
 
   @doc """
+  Writes to a file descriptor of a socket, and leaves it open.
+  """
+  # A socket that is opened on a descriptor has a copy of it.
+  def write(fd, data) do
+    {:ok, socket} = :socket.open(fd)
+    :ok = :socket.send(socket, data)
+    :socket.close(socket)
+  end
+
+  @doc """
   Starts a command of the shell, which ends with the test at the latest.
 
   Returns its port: what the command prints comes to the calling process, as

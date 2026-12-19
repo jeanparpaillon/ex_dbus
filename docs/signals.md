@@ -115,8 +115,8 @@ A `CompileError` at the line of the declaration, besides those that a method has
 - **a name that is not a valid member name**, and a signal in a contract whose interface
   name is not valid ("Valid Names"). The name of a property stays unchecked, and that of a
   method was until 11.1 ([client](client.md), §3.5). That of a signal is sent, and costs the connection (§2);
-- **a type with an `h`**, as for a property: nothing in the API of a server gives a
-  descriptor.
+- **a type with an `h`**, as for a property: everyone that the signal reaches would have a
+  descriptor to close, wanted or not.
 
 `.formatter.exs` exports `signal` with 1 and 2 arguments, and `arg` with 2.
 

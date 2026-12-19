@@ -61,8 +61,7 @@ defmodule DBus.Interface do
 
   ## Signals
 
-  A type with an `h` does not compile in a signal: a server has no way to give a file
-  descriptor.
+  A type with an `h` does not compile in a signal: it cannot hold a file descriptor.
 
   `DBus.Server.emit/3` sends a signal.
 

@@ -5,6 +5,7 @@ defmodule DBus.Server.Dispatch do
   # `DBus.Server.Testing` runs them without a bus.
 
   alias DBus.Call
+  alias DBus.Descriptors
   alias DBus.Interface
   alias DBus.Interface.Method
   alias DBus.Interface.Property
@@ -40,12 +41,12 @@ defmodule DBus.Server.Dispatch do
           | {:ambiguous, interfaces :: [String.t()]}
 
   @typedoc """
-  What a call is answered with: the handler, the XML of the object, the getters of one
-  property or of several, each with the name of its interface, or the setter of one,
-  with the bare value.
+  What a call is answered with: the handler, with the arguments and the file descriptors
+  that are among them, the XML of the object, the getters of one property or of several,
+  each with the name of its interface, or the setter of one, with the bare value.
   """
   @type action() ::
-          :ok
+          {:method, args :: [term()], given :: [:dbus_fd.fd()]}
           | :introspect
           | {:get, Property.t()}
           | {:get_all, [{interface :: String.t(), Property.t()}]}
@@ -54,11 +55,11 @@ defmodule DBus.Server.Dispatch do
   @doc """
   Looks a call up in the contracts of a server module.
 
-  `{:ok, call, fds}` is a call for the handler, and it does not see the others.
-  `{:introspect, call, fds}` is answered with `introspect/2`, `{:refused, error, fds}`
-  with `error`, and any other action with `run/4`, as `:ok` is. `fds` are the
-  descriptors that came with the message and that nobody will read: the caller closes
-  them.
+  `{{:method, args, given}, call, fds}` is a call for the handler, and it does not see the
+  others. `{:introspect, call, fds}` is answered with `introspect/2`,
+  `{:refused, error, fds}` with `error`, and any other action with `run/4`, as that of the
+  handler is. `fds` are the descriptors that came with the message and that nobody will
+  read: the caller closes them, and those of `given` once the call is answered.
   """
   @spec resolve(module(), DBus.Connection.connection() | nil, Message.t()) ::
           {action(), Call.t(), fds :: [non_neg_integer()]}
@@ -68,20 +69,20 @@ defmodule DBus.Server.Dispatch do
 
     with {:ok, interface, method} <- lookup(module, Message.interface(message), member),
          :ok <- check_signature(message, interface, method),
-         {:ok, action, interface} <- action(module, interface, member, message) do
-      {message, unclaimed} = split_fds(message, method)
-
+         {:ok, action, interface} <- action(module, interface, method, message) do
       call = %Call{
         sender: Message.sender(message),
         path: Message.path(message),
         interface: interface,
         member: member,
-        message: message,
+        # Its descriptors are in the arguments, or about to be closed, and their numbers to
+        # be used again: the handler must not find them here.
+        message: Message.dbus_message(message, fds: []),
         conn: conn,
         method: method
       }
 
-      {action, call, unclaimed}
+      {action, call, Message.dbus_message(message, :fds) -- given(action)}
     else
       {:error, reason} ->
         {:refused, refusal(message, reason), Message.dbus_message(message, :fds)}
@@ -90,11 +91,11 @@ defmodule DBus.Server.Dispatch do
 
   # With the interface that `call.interface` is: for a getter or a setter, that of the
   # property.
-  defp action(_module, @introspectable, "Introspect", _message) do
+  defp action(_module, @introspectable, %Method{name: "Introspect"}, _message) do
     {:ok, :introspect, @introspectable}
   end
 
-  defp action(module, @properties, "Get", message) do
+  defp action(module, @properties, %Method{name: "Get"}, message) do
     [interface, name] = Message.args(message)
 
     with {:ok, interface, property} <- fetch_readable(module, interface, name) do
@@ -102,7 +103,7 @@ defmodule DBus.Server.Dispatch do
     end
   end
 
-  defp action(module, @properties, "GetAll", message) do
+  defp action(module, @properties, %Method{name: "GetAll"}, message) do
     [interface] = Message.args(message)
 
     with {:ok, properties} <- readable(module, interface) do
@@ -112,7 +113,7 @@ defmodule DBus.Server.Dispatch do
 
   # The type of the value is in the typed arguments, and nowhere else: the signature of
   # the message says `v`, and the bare value may be of several types.
-  defp action(module, @properties, "Set", message) do
+  defp action(module, @properties, %Method{name: "Set"}, message) do
     [interface, name, value] = Message.args(message)
     [_interface, _name, Message.dbus_variant(type: type)] = Message.typed_args(message)
 
@@ -122,7 +123,21 @@ defmodule DBus.Server.Dispatch do
     end
   end
 
-  defp action(_module, interface, _member, _message), do: {:ok, :ok, interface}
+  defp action(_module, interface, method, message) do
+    fds = Message.dbus_message(message, :fds)
+
+    case Descriptors.put(method.in_types, Message.args(message), fds) do
+      {:ok, args, given} -> {:ok, {:method, args, given}, interface}
+      {:error, {:bad_fd_index, index}} -> {:error, {:bad_fd_index, index, interface, method}}
+    end
+  end
+
+  @doc """
+  The file descriptors that an action gives to a handler.
+  """
+  @spec given(action()) :: [:dbus_fd.fd()]
+  def given({:method, _args, given}), do: given
+  def given(_action), do: []
 
   @doc """
   Finds a method in the contracts of a server module.
@@ -361,10 +376,10 @@ defmodule DBus.Server.Dispatch do
           | {:error, name :: String.t(), text :: String.t(), state}
           | {:noreply, state}
         when state: term()
-  def run(module, :ok, %Call{} = call, state) do
+  def run(module, {:method, args, _given}, %Call{} = call, state) do
     rescuing("handler of #{call.interface}.#{call.member}", call, state, fn ->
       call.member
-      |> module.handle_method(Message.args(call.message), call, state)
+      |> module.handle_method(args, call, state)
       |> check_return!(module)
     end)
   end
@@ -456,11 +471,17 @@ defmodule DBus.Server.Dispatch do
   end
 
   @doc """
-  Builds the reply to a call, whose types are the `:out` arguments of the method.
+  Builds the reply to a call, whose types are the `:out` arguments of the method. The file
+  descriptors of the values are those of the message.
   """
   @spec reply(Call.t(), values :: [term()]) :: Message.t()
   def reply(%Call{} = call, values) do
-    Message.method_return(call.message, call.method.out_types, values)
+    types = call.method.out_types
+    {values, fds} = Descriptors.take(types, values)
+
+    call.message
+    |> Message.method_return(types, values)
+    |> Message.dbus_message(fds: fds)
   end
 
   defp check_return!({:reply, values, _state} = reply, _module) when is_list(values), do: reply
@@ -516,18 +537,6 @@ defmodule DBus.Server.Dispatch do
     case Message.signature(message) do
       signature when signature == method.in_signature -> :ok
       signature -> {:error, {:invalid_args, signature, interface, method}}
-    end
-  end
-
-  # A contract without `h` gives its handler no index to read a descriptor with.
-  # `h` is in a signature for nothing else than a descriptor, at any depth.
-  defp split_fds(message, method) do
-    if String.contains?(method.in_signature, "h") do
-      {message, []}
-    else
-      # They are about to be closed, and their numbers to be used again: the
-      # handler must not find them in the message.
-      {Message.dbus_message(message, fds: []), Message.dbus_message(message, :fds)}
     end
   end
 
@@ -601,6 +610,16 @@ defmodule DBus.Server.Dispatch do
       @invalid_args,
       "Invalid arguments '#{signature}' to call #{interface}.#{method.name}(), " <>
         "expecting '#{method.in_signature}'."
+    )
+  end
+
+  # The bus lets it through.
+  defp refusal(message, {:bad_fd_index, index, interface, method}) do
+    Message.error(
+      message,
+      @invalid_args,
+      "Invalid arguments to call #{interface}.#{method.name}(): " <>
+        "no file descriptor of index #{index}."
     )
   end
 
