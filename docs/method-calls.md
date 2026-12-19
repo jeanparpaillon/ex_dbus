@@ -76,7 +76,7 @@ design is in [introspection](introspection.md).
 
 erlang-dbus delivers a method call to the one process that exported its path, and
 to nobody else
-([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md)).
+([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/serving-objects.md)).
 
 **An error reply that is built by hand can take the service off the bus.** The
 specification requires `REPLY_SERIAL` in an `ERROR` ("Method Calls"), and
@@ -214,7 +214,7 @@ object that has no state yet.
 
 **A call** arrives as `{:dbus, conn, :method_call, serial, message}`, and
 only for this path: the connection routes on the path
-([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md),
+([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/serving-objects.md),
 §2.2). The server then owns the reply, whatever the call is. It looks the
 call up in its contracts before any application code runs:
 
@@ -262,7 +262,7 @@ return decides the reply:
 - **Only exceptions are caught.** An `exit` or a `throw` in a handler stops
   the server, the call is not answered, and its caller waits for its own
   timeout
-  ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md),
+  ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/serving-objects.md),
   §6, first item). The supervisor starts a new server, with a new state.
 - **A deferred call that is never answered** is not answered by the library
   either. A call answered twice sends two replies, and the caller ignores
@@ -560,7 +560,7 @@ workstream 7. Each ex_dbus task leaves `next` passing the checks of §6.
 
 | Task | Outcome | Requires |
 |---|---|---|
-| 7.7 (erlang-dbus) | `dbus_message:get_args/1` returns the arguments of a message as a list ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md), §2.6) | none |
+| 7.7 (erlang-dbus) | `dbus_message:get_args/1` returns the arguments of a message as a list ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/serving-objects.md), §2.6) | none |
 | 8.1 | ex_dbus runs on erlang-dbus `next`, and its tests cross a bus: the pin, the wrappers of §3.1, the old service removed and the examples out of the build, `DBus.BusCase`, CI under `dbus-run-session`, `bus_test.exs` | none |
 | 8.2 | `DBus.Message` builds and reads through erlang-dbus, and an error reply no longer closes the connection: §3.2, the old contract tree removed, `message_test.exs` | 7.7, 8.1 |
 | 8.3 | A module declares an interface and its methods: `DBus.Interface` (§3.3), `interface_test.exs` | 8.2 |

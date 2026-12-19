@@ -44,7 +44,7 @@ defmodule DBus.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:dbus, github: "jeanparpaillon/erlang-dbus", branch: "next"},
+      {:dbus, github: "jeanparpaillon/erlang-dbus", branch: "master"},
       # {:dbus, "~> 0.8.0"},
 
       # Development

@@ -190,7 +190,7 @@ The checks, in this order. The first that fails is the reply, and no handler run
 - **The types are compared exactly.** An `int32` is refused for a `u`, even if the
   value fits, as in sd-bus, GDBus, dbus-fast and rebus. The type comes from
   `dbus_message:get_typed_args/1`, which erlang-dbus adds for it
-  ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md),
+  ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/serving-objects.md),
   §2.8). A property of type `v` takes a variant in the variant, as D-Bus has it.
 - **With no interface named, nothing is picked by accident**, as for a method. The
   specification leaves both choices: an arbitrary rule or an error.
@@ -358,7 +358,7 @@ Workstream `8 — ex_dbus: server API`, and one task of erlang-dbus's workstream
 
 | Task | Outcome | Requires |
 |---|---|---|
-| 7.9 (erlang-dbus) | `dbus_message:get_typed_args/1` gives the arguments of a message with the type of each variant ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md), §2.8) | none |
+| 7.9 (erlang-dbus) | `dbus_message:get_typed_args/1` gives the arguments of a message with the type of each variant ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/serving-objects.md), §2.8) | none |
 | 8.11 | A contract declares its properties, and its XML lists them: `property`, `DBus.Interface.Property`, the policy, the refusals (§3.1, §3.2 but for the standard interface) | none |
 | 8.12 | A client reads the properties of an object: `handle_get/3`, `Get` and `GetAll`, `DBus.Interfaces.Properties` reserved and listed, the missing callback, `Testing.get/4` and `get_all/3` (§3.2 to §3.7). `Set` is refused, with `NotSupported`, until 8.13 | 8.11 |
 | 8.13 | A client writes them, with the type checked: the pin, `DBus.Message.typed_args/1`, `handle_set/4`, `Set`, `Testing.set/5` (§3.3, §3.4, §3.7) | 7.9, 8.12 |

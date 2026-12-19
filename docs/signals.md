@@ -84,7 +84,7 @@ Out of scope, each with its owner:
   The first row is done. This feature takes the second and the third. The fourth is not
   about signals: a method that returned such a string closed the connection too. It is
   erlang-dbus's, which refuses both on sending since 6.19
-  ([wire format](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/wire-format.md),
+  ([wire format](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/wire-format.md),
   §3.5).
 
 ## 3. Design

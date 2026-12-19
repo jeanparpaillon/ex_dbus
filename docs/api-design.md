@@ -232,7 +232,7 @@ tests.
 - **F3.6** Subtree servers: a `subtree: true` option on `object` and on
   `export/4`, for one server answering for a path and everything below it.
   It wraps the `subtree` option of `dbus_connection:export/3`
-  ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md)).
+  ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/serving-objects.md)).
   The subtree at `/` is not available: `DBus` holds
   it, to answer `Introspect` on the paths above the objects of every service of
   the connection ([introspection](introspection.md), §3.5).

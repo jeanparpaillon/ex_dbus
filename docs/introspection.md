@@ -141,7 +141,7 @@ changes the answer to no call that was handled before.
 - **The children are asked of the connection, at each call**, with
   `DBus.Connection.children/2`: the next element of every path exported below
   this one, whoever exported it. It is the new `dbus_connection:children/2`
-  ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md),
+  ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/serving-objects.md),
   §2.7). So the answer is right with two services on one connection, for a
   server started without a service, and after an object has gone.
 - It is a local call to the connection process, not a D-Bus call. The connection
@@ -308,7 +308,7 @@ workstream 7.
 
 | Task | Outcome | Requires |
 |---|---|---|
-| 7.8 (erlang-dbus) | `dbus_connection:children/2` lists what is exported below a path ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/serving-objects.md), §2.7) | none |
+| 7.8 (erlang-dbus) | `dbus_connection:children/2` lists what is exported below a path ([serving objects](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/serving-objects.md), §2.7) | none |
 | 8.8 | A contract is written as introspection XML: `annotation/2`, `DBus.Introspection`, `DBus.Interface.to_xml/1`, the two standard contracts (§3.1 to §3.3) | none |
 | 8.9 | A served object answers `Introspect`: the pin, `DBus.Connection.children/2`, the lookup, the reserved names (§3.3, §3.4) | 7.8, 8.8 |
 | 8.10 | A tool walks from `/` down to every object: `DBus.Tree` (§3.5), the `busctl` tests, the README, F3.6 reworded; #3 is closed | 8.9 |
