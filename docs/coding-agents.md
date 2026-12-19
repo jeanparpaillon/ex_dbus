@@ -2,9 +2,7 @@
 
 **Feature:** [erlang-dbus#112](https://github.com/jeanparpaillon/erlang-dbus/issues/112)
 **Repository:** ex_dbus. The part of erlang-dbus is in
-[its own document](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/coding-agents.md),
-and the order of the two in
-[the plan](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/plans/usage-rules.md)
+[its own document](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/coding-agents.md)
 **State:** in place since [#39](https://github.com/jeanparpaillon/ex_dbus/issues/39) and
 [#40](https://github.com/jeanparpaillon/ex_dbus/issues/40), tried with usage_rules 1.3.1
 
@@ -29,7 +27,9 @@ from. Publishing on Hex is not needed, and stays undecided.
 usage_rules reads only the dependencies that a project lists itself, so the rules of `dbus` do not
 come with those of `ex_dbus`. This file says what its reader needs of the values of erlang-dbus.
 
-Out of scope: a dependency on usage_rules, and the guides for people.
+Out of scope: a dependency on usage_rules, and the guides for people. `dbus` is the only dependency
+at run time here, so for work on this library one line in a `CLAUDE.md`, `@deps/dbus/usage-rules.md`,
+does the same without igniter, req and what they bring.
 
 ## 2. Design
 
