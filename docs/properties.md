@@ -4,8 +4,9 @@
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repositories:** ex_dbus, and one task in erlang-dbus
 ([plan](https://github.com/jeanparpaillon/erlang-dbus/blob/next/docs/plans/properties.md))
-**State:** agreed on 2026-12-19, not implemented. Baseline: ex_dbus `next` at `869a69f`,
-erlang-dbus `next` at `6dd85b1`
+**State:** agreed on 2026-12-19. Task 8.11 of §9 is implemented: §3.1, and §3.2 but for
+the standard interface. Baseline: ex_dbus `next` at `869a69f`, erlang-dbus `next` at
+`6dd85b1`
 
 This is the design of F1.4, of the properties of F1.1 and F2.1, and of the
 `Properties` half of F3.2 in [the API design](api-design.md). It builds on
@@ -102,8 +103,9 @@ end
   | `false` | nothing is sent | `false` |
 
 - `%DBus.Interface{}` gains `properties:`, a list of `%DBus.Interface.Property{}`
-  in the order declared, with the name, the type as written and parsed, the access,
-  the policy and the annotations. `DBus.Interface.fetch_property/2` is to a property
+  in the order declared, with the name, the type as written (`type`) and parsed
+  (`dbus_type`), the access, the policy (`emits_changed`, `false` for a `:write` one)
+  and the annotations. `DBus.Interface.fetch_property/2` is to a property
   what `fetch_method/2` is to a method.
 - A property and a method may have one name: D-Bus never confuses the two.
 
@@ -132,7 +134,8 @@ type that is not one complete type, a name declared twice):
 </property>
 ```
 
-- The properties of an interface come after its methods.
+- The properties of an interface come after its methods. The annotation of the policy
+  is the first of a property.
 - `DBus.Interfaces.Properties` is the contract of `Get`, `Set` and `GetAll`. It is
   listed on every object, with properties or without, between `Introspectable` and
   `Peer`, and above the objects too: it is answered there.

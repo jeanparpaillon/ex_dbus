@@ -6,6 +6,7 @@ defmodule DBus.Introspection do
   alias DBus.Interface
   alias DBus.Interface.Arg
   alias DBus.Interface.Method
+  alias DBus.Interface.Property
 
   # The public identifier is how a reader knows the format. Nothing fetches the
   # address.
@@ -33,7 +34,8 @@ defmodule DBus.Introspection do
     element(
       "interface",
       [name: interface.name],
-      Enum.map(interface.annotations, &annotation/1) ++ Enum.map(interface.methods, &method/1)
+      Enum.map(interface.annotations, &annotation/1) ++
+        Enum.map(interface.methods, &method/1) ++ Enum.map(interface.properties, &property/1)
     )
   end
 
@@ -44,6 +46,22 @@ defmodule DBus.Introspection do
       Enum.map(method.in, &arg(&1, "in")) ++
         Enum.map(method.out, &arg(&1, "out")) ++ Enum.map(method.annotations, &annotation/1)
     )
+  end
+
+  defp property(%Property{} = property) do
+    element(
+      "property",
+      [name: property.name, type: property.type, access: Atom.to_string(property.access)],
+      emits_changed(property.emits_changed) ++ Enum.map(property.annotations, &annotation/1)
+    )
+  end
+
+  # `true` is what a reader assumes of a property that says nothing, on an interface
+  # that says nothing: a contract cannot annotate either by hand.
+  defp emits_changed(true), do: []
+
+  defp emits_changed(policy) do
+    [annotation({"org.freedesktop.DBus.Property.EmitsChangedSignal", Atom.to_string(policy)})]
   end
 
   defp arg(%Arg{} = arg, direction) do

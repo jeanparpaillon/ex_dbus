@@ -53,7 +53,24 @@ defmodule DBus.IntrospectionXml do
         {"method", [{"name", method.name}], args ++ annotations(method)}
       end
 
-    {"interface", [{"name", interface.name}], annotations(interface) ++ methods}
+    properties =
+      for property <- interface.properties do
+        {"property",
+         [
+           {"name", property.name},
+           {"type", property.type},
+           {"access", Atom.to_string(property.access)}
+         ], emits_changed(property) ++ annotations(property)}
+      end
+
+    {"interface", [{"name", interface.name}], annotations(interface) ++ methods ++ properties}
+  end
+
+  defp emits_changed(%{emits_changed: true}), do: []
+
+  defp emits_changed(%{emits_changed: policy}) do
+    name = "org.freedesktop.DBus.Property.EmitsChangedSignal"
+    [{"annotation", [{"name", name}, {"value", Atom.to_string(policy)}], []}]
   end
 
   defp annotations(%{annotations: annotations}) do

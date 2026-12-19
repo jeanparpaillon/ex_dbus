@@ -5,6 +5,7 @@ defmodule DBus.InterfaceTest do
   alias DBus.Interface
   alias DBus.Interface.Arg
   alias DBus.Interface.Method
+  alias DBus.Interface.Property
 
   defmodule Shapes do
     use DBus.Interface, name: "org.example.exdbus.Shapes"
@@ -115,6 +116,115 @@ defmodule DBus.InterfaceTest do
     assert Interface.fetch_method(Empty, "Both") == :error
   end
 
+  defmodule Player do
+    use DBus.Interface, name: "org.example.exdbus.Player"
+
+    @type_of_tracks "a(sx)"
+    @uncached [emits_changed: false]
+
+    property "Title", "s", :read
+
+    property "Volume", "d", :readwrite, emits_changed: :invalidates do
+      annotation "org.freedesktop.DBus.Deprecated", "true"
+      annotation "org.example.exdbus.Unit", "dB"
+    end
+
+    # A method of the same name, between two properties.
+    method "Title"
+
+    property "Tracks", @type_of_tracks, :read do
+      annotation "org.example.exdbus.Unit", "us"
+    end
+
+    property "Version", "s", :read, emits_changed: :const
+    property "Position", "x", :readwrite, @uncached
+    property "Shuffle", "b", :readwrite, emits_changed: true
+    property "Secret", "ay", :write
+    property "Inline", "v", :read, emits_changed: false, do: annotation("org.example.A", "1")
+    annotation "org.example.exdbus.Since", "1.2"
+  end
+
+  test "a contract has its properties, in the order they are written" do
+    assert Player.__dbus_interface__().properties == [
+             %Property{
+               name: "Title",
+               type: "s",
+               dbus_type: :string,
+               access: :read,
+               emits_changed: true,
+               annotations: []
+             },
+             %Property{
+               name: "Volume",
+               type: "d",
+               dbus_type: :double,
+               access: :readwrite,
+               emits_changed: :invalidates,
+               annotations: [
+                 {"org.freedesktop.DBus.Deprecated", "true"},
+                 {"org.example.exdbus.Unit", "dB"}
+               ]
+             },
+             %Property{
+               name: "Tracks",
+               type: "a(sx)",
+               dbus_type: {:array, {:struct, [:string, :int64]}},
+               access: :read,
+               emits_changed: true,
+               annotations: [{"org.example.exdbus.Unit", "us"}]
+             },
+             %Property{
+               name: "Version",
+               type: "s",
+               dbus_type: :string,
+               access: :read,
+               emits_changed: :const
+             },
+             %Property{
+               name: "Position",
+               type: "x",
+               dbus_type: :int64,
+               access: :readwrite,
+               emits_changed: false
+             },
+             %Property{
+               name: "Shuffle",
+               type: "b",
+               dbus_type: :boolean,
+               access: :readwrite,
+               emits_changed: true
+             },
+             # Nobody reads it, so nobody is told.
+             %Property{
+               name: "Secret",
+               type: "ay",
+               dbus_type: {:array, :byte},
+               access: :write,
+               emits_changed: false
+             },
+             %Property{
+               name: "Inline",
+               type: "v",
+               dbus_type: :variant,
+               access: :read,
+               emits_changed: false,
+               annotations: [{"org.example.A", "1"}]
+             }
+           ]
+
+    assert Player.__dbus_interface__().annotations == [{"org.example.exdbus.Since", "1.2"}]
+    assert Empty.__dbus_interface__().properties == []
+  end
+
+  test "a property and a method can have one name" do
+    assert {:ok, %Property{name: "Title"}} = Interface.fetch_property(Player, "Title")
+    assert {:ok, %Method{name: "Title"}} = Interface.fetch_method(Player, "Title")
+
+    assert Interface.fetch_property(Player, "title") == :error
+    assert Interface.fetch_method(Player, "Volume") == :error
+    assert Interface.fetch_property(Shapes, "Both") == :error
+  end
+
   describe "refused when it compiles:" do
     test "a type that is not exactly one complete type" do
       for {type, reason} <- [
@@ -213,7 +323,106 @@ defmodule DBus.InterfaceTest do
                refused(~s(method "Frob" do\n  annotation "org.example.A", true\nend))
     end
 
+    test "a property whose type is not exactly one complete type" do
+      for {type, reason} <- [
+            {"ss", ~s(property "Bad" has the type "ss", which is 2 complete types)},
+            {"", "0 complete types"},
+            {"a", "cut short"},
+            {"{sv}", "invalid D-Bus signature"},
+            {:string, ~s(the type of property "Bad" is a D-Bus signature)}
+          ] do
+        error = refused(~s(property "Good", "s", :read\nproperty "Bad", #{inspect(type)}, :read))
+
+        assert {type, error.line} == {type, 4}
+        assert error.description =~ reason
+      end
+    end
+
+    test "a property that holds a file descriptor, at any depth" do
+      for type <- ["h", "ah", "a{s(ih)}"] do
+        assert %{line: 3, description: description} =
+                 refused(~s(property "Bad", "#{type}", :read))
+
+        assert description =~ "file descriptor"
+      end
+    end
+
+    test "another access, or another policy" do
+      assert %{line: 3, description: description} = refused(~s(property "Bad", "s", :rw))
+      assert description =~ "the access :rw"
+
+      for policy <- [":sometimes", "nil", ~s("const")] do
+        assert %{line: 3, description: description} =
+                 refused(~s(property "Bad", "s", :read, emits_changed: #{policy}))
+
+        assert description =~ "emits_changed: #{policy}, which is none of"
+      end
+    end
+
+    test "an option of a property that does not exist" do
+      for opts <- ["emit_changed: false", ":const", "emits_changed: false, other: 1"] do
+        assert %{line: 3, description: "the only option of property" <> _} =
+                 refused(~s(property "Bad", "s", :read, #{opts}))
+      end
+    end
+
+    test "a constant that can be written" do
+      assert %{line: 3, description: description} =
+               refused(~s(property "Bad", "s", :readwrite, emits_changed: :const))
+
+      assert description =~ "can be written"
+    end
+
+    test "a policy, whatever it is, on a property that cannot be read" do
+      for policy <- ["true", ":invalidates", ":const", "false"] do
+        assert %{line: 3, description: description} =
+                 refused(~s(property "Bad", "s", :write, emits_changed: #{policy}))
+
+        assert description =~ "it cannot be read"
+      end
+    end
+
+    test "the annotation of the policy written by hand, on a property or on the interface" do
+      annotation = ~s(annotation "org.freedesktop.DBus.Property.EmitsChangedSignal", "false")
+
+      assert %{line: 3, description: description} = refused(annotation)
+      assert description =~ "emits_changed:"
+
+      assert %{line: 4, description: description} =
+               refused(~s(property "Bad", "s", :read do\n  #{annotation}\nend))
+
+      assert description =~ "emits_changed:"
+    end
+
+    test "a property declared twice, at its second declaration" do
+      assert %{line: 5, description: description} =
+               refused("""
+               property "Frob", "s", :read
+               method "Frob"
+               property "Frob", "u", :write
+               """)
+
+      assert description =~ ~s(property "Frob" is already declared)
+    end
+
+    test "a declaration inside a property, or a property inside a method" do
+      for {inside, what} <- [
+            {~s(arg "a", "s", :in), ~s(argument "a" is declared outside of a method)},
+            {~s(method "In"), ~s(method "In" is declared inside property "Out")},
+            {~s(property "In", "s", :read), ~s(property "In" is declared inside property "Out")}
+          ] do
+        assert %{line: 4, description: ^what} =
+                 refused(~s(property "Out", "s", :read do\n  #{inside}\nend))
+      end
+
+      assert %{line: 4, description: ~s(property "In" is declared inside method "Out")} =
+               refused(~s(method "Out" do\n  property "In", "s", :read\nend))
+    end
+
     test "a name that is missing or is not a string" do
+      assert %{line: 3, description: "the name of a property" <> _} =
+               refused("property :frob, \"s\", :read")
+
       assert %{line: 2, description: missing} = refused("", "use DBus.Interface")
       assert missing =~ "name:"
 

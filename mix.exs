@@ -72,6 +72,7 @@ defmodule DBus.MixProject do
           DBus.Interface,
           DBus.Interface.Arg,
           DBus.Interface.Method,
+          DBus.Interface.Property,
           ~r/^DBus\.Interfaces\./
         ],
         Server: [DBus.Server, DBus.Call, DBus.Server.Testing],

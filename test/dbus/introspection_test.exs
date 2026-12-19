@@ -59,6 +59,52 @@ defmodule DBus.IntrospectionTest do
               ]}
   end
 
+  defmodule Player do
+    use DBus.Interface, name: "org.example.exdbus.Player"
+
+    property "Title", "s", :read
+
+    property "Volume", "d", :readwrite, emits_changed: :invalidates do
+      annotation "org.freedesktop.DBus.Deprecated", "true"
+    end
+
+    method "Stop"
+    property "Version", "(uu)", :read, emits_changed: :const
+    property "Position", "x", :readwrite, emits_changed: false
+    property "Secret", "ay", :write
+  end
+
+  test "the properties come after the methods, with their access and their policy" do
+    property = fn name, type, access, annotations ->
+      {"property", [{"name", name}, {"type", type}, {"access", access}],
+       for(
+         {name, value} <- annotations,
+         do: {"annotation", [{"name", name}, {"value", value}], []}
+       )}
+    end
+
+    emits_changed = "org.freedesktop.DBus.Property.EmitsChangedSignal"
+
+    assert parse(Interface.to_xml(Player)) ==
+             {"node", [],
+              [
+                {"interface", [{"name", "org.example.exdbus.Player"}],
+                 [
+                   {"method", [{"name", "Stop"}], []},
+                   property.("Title", "s", "read", []),
+                   property.("Volume", "d", "readwrite", [
+                     {emits_changed, "invalidates"},
+                     {"org.freedesktop.DBus.Deprecated", "true"}
+                   ]),
+                   property.("Version", "(uu)", "read", [{emits_changed, "const"}]),
+                   property.("Position", "x", "readwrite", [{emits_changed, "false"}]),
+                   property.("Secret", "ay", "write", [{emits_changed, "false"}])
+                 ]}
+              ]}
+
+    assert parse(Interface.to_xml(Player)) == {"node", [], [expected(Player)]}
+  end
+
   test "an object has its interfaces in the order given, then its children, sorted" do
     modules = [Shapes, DBus.Interfaces.Introspectable, DBus.Interfaces.Peer]
     xml = Introspection.to_xml(Enum.map(modules, & &1.__dbus_interface__()), ["b", "a_1", "B"])
