@@ -182,7 +182,8 @@ a map of names and new values.
 
 **After a `Set`:**
 
-- The signal goes before the reply: a client that has the reply has been told already.
+- The signal goes before the reply. A client that has the reply of its `Set` may still receive
+  the signal a moment later ([receiving signals](receiving-signals.md), §3.4).
 - **The value is the getter's, and not the one that was `Set`.** A setter may round it or
   bound it, and the clients should have what `Get` gives. The getter has the state that the
   setter returned, and the call of the `Set`: `call.member` is `"Set"`. Its value goes to

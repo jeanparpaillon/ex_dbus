@@ -40,8 +40,27 @@ defmodule DBus.Connection do
   @doc """
   Have the calling process receive the signals, and the replies nobody waits
   for.
+
+  They are those of every match rule of the connection, whoever added it, and the
+  process closes the file descriptors that come with them. For the signals of one
+  object, use `DBus.RemoteObject.subscribe/3`.
   """
   defdelegate subscribe(conn), to: :dbus_connection
+
+  @doc false
+  # The name that `DBus.start_link/2` gave to a connection, `nil` for one that has none, or
+  # `:error` for one that has ended.
+  @spec registered_name(pid() | nil) :: {:ok, atom()} | :error
+  def registered_name(nil), do: :error
+  def registered_name(conn) when node(conn) != node(), do: {:ok, nil}
+
+  def registered_name(conn) do
+    case Process.info(conn, :registered_name) do
+      {:registered_name, name} when is_atom(name) -> {:ok, name}
+      {:registered_name, []} -> {:ok, nil}
+      nil -> :error
+    end
+  end
 
   @doc """
   Export an object path: see `export/3`.

@@ -71,6 +71,18 @@ defmodule DBus.RemoteObject do
       `{:unix_fd, :unix_fd_not_negotiated}` for any on a bus that carries none, as one that
       is reached over TCP.
 
+  ## Signals
+
+  A process asks for a signal of a contract, and receives it as a message:
+
+      {:ok, ref} = DBus.RemoteObject.subscribe(hello, Hello.Interface, "Greeted")
+
+      receive do
+        {:dbus_signal, ^ref, "Greeted", [name]} -> name
+      end
+
+  It receives what it asked for, from that service, and nothing else. `subscribe/3` says more.
+
   ## File descriptors
 
   The value of an `h` is the file descriptor, in the arguments and in what is returned, also
@@ -111,7 +123,7 @@ defmodule DBus.RemoteObject do
   binary too, and need their type, `{:array, :byte}`. Without it they are sent as a string, or
   refused when they are not a valid one.
   """
-  alias DBus.{Connection, Descriptors, Interface, Message, RPC}
+  alias DBus.{Connection, Descriptors, Interface, Message, RPC, Signals}
   alias DBus.Interface.{Method, Property}
   alias DBus.Interfaces.Properties
 
@@ -147,6 +159,18 @@ defmodule DBus.RemoteObject do
           | {:invalid_destination, name :: term()}
           | {:unix_fd, reason :: atom()}
           | {:bad_fd_index, index :: non_neg_integer()}
+
+  @typedoc """
+  Why there is no subscription. `subscribe/3` says when.
+  """
+  @type subscribe_error() ::
+          DBus.Error.t()
+          | :timeout
+          | {:connection_down, reason :: term()}
+          | {:unknown_signal, name :: String.t()}
+          | {:marshal, reason :: term()}
+          | {:invalid_destination, name :: term()}
+          | :no_supervisor
 
   @doc """
   The object at `path`, of the service that has the name `destination`.
@@ -253,6 +277,94 @@ defmodule DBus.RemoteObject do
       [typed] = Message.typed_args(reply)
 
       {:ok, Map.filter(values, fn {name, _value} -> declared?(interface, name, typed[name]) end)}
+    end
+  end
+
+  @doc """
+  Has the calling process receive a signal of a contract, emitted by the object.
+
+      iex> DBus.RemoteObject.subscribe(hello, Hello.Interface, "Greeted")
+      {:ok, ref}
+
+  Each time, the process receives `{:dbus_signal, ref, name, args}`. `args` is the list that
+  `DBus.Server.emit/3` was given: here, `{:dbus_signal, ref, "Greeted", ["Ada"]}`. A
+  `GenServer` gets it in `handle_info/2`.
+
+  The match rule is the library's to add, and to remove: with `unsubscribe/2`, or when the
+  process ends.
+
+  ## What is received
+
+    * The signals of the service that has the name at that moment. They go on with the next
+      one that takes it. What another program sends in its place is left out.
+    * Those that the service emits once this function has returned.
+    * A signal that the service sends to this connection alone, too.
+    * Not a signal whose types are not those of the contract: a warning says so in the log.
+
+  **Nothing says that the service is there**, or that the path is right. Subscribing does not
+  start a service, as a call may do, and can be done before it runs. The bus tells who comes and
+  goes, with a signal of its own:
+
+      bus = DBus.RemoteObject.bus(:session)
+      {:ok, ref} = DBus.RemoteObject.subscribe(bus, DBus.Interfaces.Bus, "NameOwnerChanged")
+
+  Signals come in their order. **One may come after the reply to the call that caused it**, even
+  if the service emitted it before.
+
+  Subscribing twice is two subscriptions, with a message for each.
+
+  ## When the connection is lost
+
+  **The subscription ends with the connection.** The process receives
+  `{:DOWN, ref, :process, pid, reason}`, with the same `ref`. It subscribes again, and reads again
+  what it keeps of the service: signals may have been lost. A `GenServer` that subscribes in
+  `init/1` can stop, for its supervisor to start it again.
+
+  ## Errors
+
+  `{:error, reason}` is one of:
+
+    * `{:unknown_signal, name}` when the contract does not have the signal;
+    * `%DBus.Error{}` when the bus refuses, as for a path that is none, or for a connection that
+      has too many rules: 512 by default on a system bus. A name takes one, and each signal of an
+      object another;
+    * `{:marshal, reason}`, `{:invalid_destination, name}`, `{:connection_down, reason}` and
+      `:timeout` as for a call. The `timeout` of the object is not used: the bus has 5 seconds;
+    * `:no_supervisor` when `bus` is a connection that `DBus.start_link/2` did not start.
+  """
+  @spec subscribe(t(), interface :: module(), signal :: String.t()) ::
+          {:ok, reference()} | {:error, subscribe_error()}
+  def subscribe(%__MODULE__{} = object, interface, name) do
+    with {:ok, signal} <- fetch_signal(interface, name),
+         :ok <- check_destination(object.destination) do
+      object
+      |> connection()
+      |> Signals.subscribe(%{
+        destination: object.destination,
+        path: object.path,
+        interface: interface_name(interface),
+        signal: signal
+      })
+    end
+  end
+
+  @doc """
+  Ends a subscription.
+
+  It is called by the process that subscribed, with the object that it subscribed to. Once it
+  returns, no message of this subscription is in the mailbox, and none will come.
+
+  A subscription that ended with its connection is `:ok` too. `{:error, :not_subscriber}` is for
+  that of another process, which goes on.
+  """
+  @spec unsubscribe(t(), reference()) :: :ok | {:error, :not_subscriber}
+  def unsubscribe(%__MODULE__{} = object, ref) when is_reference(ref) do
+    object |> connection() |> Signals.unsubscribe(ref)
+  end
+
+  defp fetch_signal(interface, name) do
+    with :error <- Interface.fetch_signal(interface, name) do
+      {:error, {:unknown_signal, name}}
     end
   end
 

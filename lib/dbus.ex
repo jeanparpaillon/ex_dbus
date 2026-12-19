@@ -2,11 +2,12 @@ defmodule DBus do
   @moduledoc """
   The connection to a D-Bus bus: the entry point of this library.
 
-  `start_link/2` starts a supervisor with three processes: the connection
+  `start_link/2` starts a supervisor with four processes: the connection
   (`DBus.Connection`), the proxy of the bus itself (`DBus.Bus`), through which
-  names are requested and match rules added, and one that answers on the paths
-  above the objects that the application serves. Put it in a supervision tree,
-  ahead of what uses the bus:
+  names are requested and match rules added, one that answers on the paths
+  above the objects that the application serves, and one that gives each process
+  the signals it asked for. Put it in a supervision tree, ahead of what uses the
+  bus:
 
       children = [
         {DBus, [:session]}
@@ -26,8 +27,11 @@ defmodule DBus do
   at `/` (`DBus.Connection.export/3`). A path that leads to no object gets
   `org.freedesktop.DBus.Error.UnknownObject`.
 
+  The fourth is behind `DBus.RemoteObject.subscribe/3`.
+
   The rest is `:dbus`, of erlang-dbus, for Elixir.
   """
+  alias DBus.Connection
 
   @typedoc """
   The bus to connect to.
@@ -72,27 +76,45 @@ defmodule DBus do
   @spec start_link(address(), [opt()]) :: Supervisor.on_start()
   def start_link(address, options) do
     with {:ok, bus} <- :dbus.start_link(address, options) do
-      case start_tree(bus, address) do
-        {:ok, _tree} ->
+      case start_children(bus, address) do
+        :ok ->
           {:ok, bus}
 
-        {:error, reason} ->
+        {:error, module, reason} ->
           # The caller gets the error, and not the exit of a process it never knew.
           Process.unlink(bus)
           :ok = Supervisor.stop(bus)
           # As `:dbus` says it of the two others.
-          {:error, {:shutdown, {:failed_to_start_child, DBus.Tree, reason}}}
+          {:error, {:shutdown, {:failed_to_start_child, module, reason}}}
       end
     end
   end
 
-  # After the two others under their `:rest_for_one` supervisor, so that it is
+  # After the two others under their `:rest_for_one` supervisor, so that they are
   # started again with each new connection.
-  defp start_tree(bus, address) do
-    case registered_name(get_conn(address)) do
-      nil -> {:error, :no_connection}
-      conn -> bus |> Supervisor.start_child({DBus.Tree, conn}) |> bare_reason()
-    end
+  #
+  # They are given the name of the connection, which outlives a restart when the pid does
+  # not. `get_conn/1` cannot be asked for it then: it calls the supervisor, which is busy
+  # starting its children.
+  defp start_children(bus, address) do
+    conn =
+      case Connection.registered_name(get_conn(address)) do
+        {:ok, name} -> name
+        :error -> nil
+      end
+
+    Enum.reduce_while([DBus.Tree, DBus.Signals], :ok, fn module, :ok ->
+      case start_child(bus, module, conn) do
+        {:ok, _pid} -> {:cont, :ok}
+        {:error, reason} -> {:halt, {:error, module, reason}}
+      end
+    end)
+  end
+
+  defp start_child(_bus, _module, nil), do: {:error, :no_connection}
+
+  defp start_child(bus, module, conn) do
+    bus |> Supervisor.start_child({module, conn}) |> bare_reason()
   end
 
   # The supervisor gives the child that failed along with the reason, as a record of
@@ -101,17 +123,6 @@ defmodule DBus do
     do: {:error, reason}
 
   defp bare_reason(result), do: result
-
-  # The name outlives a restart, and the pid does not. `get_conn/1` cannot be asked
-  # for it then: it calls the supervisor, which is busy starting its children.
-  defp registered_name(nil), do: nil
-
-  defp registered_name(conn) do
-    case Process.info(conn, :registered_name) do
-      {:registered_name, name} when is_atom(name) -> name
-      _none -> nil
-    end
-  end
 
   @doc """
   The connection to a bus, or `nil` when there is none at the moment.

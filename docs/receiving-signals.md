@@ -3,7 +3,8 @@
 **Feature:** [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9),
 part of the story [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1)
 **Repository:** ex_dbus, and one task of erlang-dbus (§3.7)
-**State:** agreed on 2026-12-19. §8 has the decisions.
+**State:** agreed on 2026-12-19. §8 has the decisions. `subscribe/3` and `unsubscribe/2` are built
+(11.11)
 Baseline: ex_dbus `next` at `06bb5e4`, which pins erlang-dbus at `cefba60`
 
 This is the design of F5.2 in [the API design](api-design.md). [Signals](signals.md) is the side of
@@ -93,7 +94,7 @@ In `DBus.RemoteObject`:
 | `{:error, reason}` | When |
 |---|---|
 | `{:unknown_signal, name}` | the contract does not have it |
-| `{:invalid_destination, name}` | as for a call |
+| `{:invalid_destination, name}`, `{:marshal, reason}` | as for a call. The second is for a path that is not a string |
 | `%DBus.Error{}` | the bus refuses the rule: the path is none, or the connection has too many (§3.6) |
 | `{:connection_down, reason}`, `:timeout` | as for a call. The bus has 5 seconds to answer: the timeout of the object is for its own replies |
 | `:no_supervisor` | `bus` is a connection that `DBus.start_link/2` did not start (§3.3) |
@@ -166,6 +167,8 @@ connection alone needs no rule, and one that matches the rule of somebody else a
 
 For a well-known name, the process adds a rule for its `NameOwnerChanged`, then asks for its owner.
 The bus sends all of this in order, so a signal is compared with the owner at the time it was sent.
+When the last subscription to a name ends, the changes of owner that are still in the mailbox are
+read at once: left there, an old one would be taken for a new one by the next subscription.
 One rule for each name, removed with the last subscription that needs it.
 
 **A signal may be received after the reply of the call that caused it**, though the service sent it
