@@ -33,6 +33,12 @@ defmodule DBus.Server do
   declared (`UnknownInterface`, `UnknownMethod`), and one whose arguments are not
   of the declared types (`InvalidArgs`). A handler never sees them.
 
+  Nor does it see `org.freedesktop.DBus.Introspectable`, by which a tool such as
+  `busctl introspect` reads the interfaces of an object, and the names of those
+  below it. Every server answers it from its contracts. The connection answers
+  `org.freedesktop.DBus.Peer`. So neither is in `interfaces:`, and a server that
+  declares a contract of that name does not start.
+
   Values are the terms of erlang-dbus (`DBus.Message`). The contract gives their
   types. Values that do not fit it are logged, and the caller gets
   `org.freedesktop.DBus.Error.Failed`.
@@ -152,7 +158,9 @@ defmodule DBus.Server do
 
   When it returns, `c:init/1` has run and the path is served. It fails with the
   reason of `c:init/1`, or with that of the export: `{:already_exported, pid}` for
-  a path that another process serves, `{:invalid_path, path}`.
+  a path that another process serves, `{:invalid_path, path}`. It is
+  `{:reserved_interface, name}` for a contract named like an interface that the
+  library answers.
   """
   @spec start_link(module(), args :: term(), [option()]) :: GenServer.on_start()
   def start_link(module, args, opts) do
@@ -201,11 +209,10 @@ defmodule DBus.Server do
 
   @impl GenServer
   def init({module, args, conn, path}) do
-    # A module that is no contract fails here, and not at the first call.
-    Enum.each(module.__dbus_interfaces__(), & &1.__dbus_interface__())
-
-    # The export comes last: a call can be delivered as soon as it is done.
-    with {:ok, state} <- module.init(args),
+    # A module that is no contract fails here, and not at the first call. The
+    # export comes last: a call can be delivered as soon as it is done.
+    with :ok <- Dispatch.check_contracts(module),
+         {:ok, state} <- module.init(args),
          :ok <- Connection.export(conn, path) do
       {:ok, %{module: module, conn: conn, monitor: Process.monitor(conn), state: state}}
     else
@@ -221,6 +228,11 @@ defmodule DBus.Server do
         # Before the handler runs: it may not return.
         close(unclaimed)
         {:noreply, %{server | state: handle_call_message(call, server)}}
+
+      {:introspect, call, unclaimed} ->
+        close(unclaimed)
+        introspect(call, server)
+        {:noreply, server}
 
       {:refused, error, unclaimed} ->
         close(unclaimed)
@@ -253,6 +265,25 @@ defmodule DBus.Server do
       {:noreply, state} ->
         state
     end
+  end
+
+  # Only the connection knows what the other processes export. If it has ended,
+  # there is nobody to answer, as for any other reply.
+  defp introspect(call, server) do
+    case try_children(server.conn, call.path) do
+      {:ok, children} ->
+        values = Dispatch.introspect(server.module, children)
+        send_reply(server.conn, call.message, Dispatch.reply(call, values))
+
+      {:exit, reason} ->
+        log_unsent(call.message, reason)
+    end
+  end
+
+  defp try_children(conn, path) do
+    {:ok, Connection.children(conn, path)}
+  catch
+    :exit, reason -> {:exit, reason}
   end
 
   defp close(fds), do: Enum.each(fds, &:dbus_fd.close/1)

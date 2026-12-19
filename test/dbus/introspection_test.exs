@@ -1,22 +1,10 @@
 defmodule DBus.IntrospectionTest do
   use ExUnit.Case, async: true
 
+  import DBus.IntrospectionXml
+
   alias DBus.Interface
   alias DBus.Introspection
-
-  require Record
-
-  Record.defrecordp(
-    :xml_element,
-    :xmlElement,
-    Record.extract(:xmlElement, from_lib: "xmerl/include/xmerl.hrl")
-  )
-
-  Record.defrecordp(
-    :xml_attribute,
-    :xmlAttribute,
-    Record.extract(:xmlAttribute, from_lib: "xmerl/include/xmerl.hrl")
-  )
 
   defmodule Shapes do
     use DBus.Interface, name: "org.example.exdbus.Shapes"
@@ -46,11 +34,6 @@ defmodule DBus.IntrospectionTest do
     method "<>" do
       arg "a & b", "s", :in
     end
-  end
-
-  setup_all do
-    Mix.ensure_application!(:xmerl)
-    :ok
   end
 
   test "a contract is all in its document, in the order it is declared" do
@@ -109,51 +92,5 @@ defmodule DBus.IntrospectionTest do
 
     assert {:ok, %{in_signature: "", out_signature: "s"}} =
              Interface.fetch_method(DBus.Interfaces.Peer, "GetMachineId")
-  end
-
-  # A contract as `parse/1` gives its element.
-  defp expected(module) do
-    interface = module.__dbus_interface__()
-
-    methods =
-      for method <- interface.methods do
-        args =
-          for {direction, args} <- [{"in", method.in}, {"out", method.out}], arg <- args do
-            {"arg", [{"name", arg.name}, {"type", arg.type}, {"direction", direction}], []}
-          end
-
-        {"method", [{"name", method.name}], args ++ annotations(method)}
-      end
-
-    {"interface", [{"name", interface.name}], annotations(interface) ++ methods}
-  end
-
-  defp annotations(%{annotations: annotations}) do
-    for {name, value} <- annotations,
-        do: {"annotation", [{"name", name}, {"value", value}], []}
-  end
-
-  # An element is its name, its attributes and the elements inside.
-  defp parse(xml) do
-    {root, []} =
-      xml
-      |> :binary.bin_to_list()
-      # The DTD is at an address that a test does not go to.
-      |> :xmerl_scan.string(quiet: true, fetch_fun: fn _, state -> {:ok, :not_fetched, state} end)
-
-    simplify(root)
-  end
-
-  defp simplify(element) do
-    attributes =
-      for xml_attribute(name: name, value: value) <- xml_element(element, :attributes),
-          do: {Atom.to_string(name), List.to_string(value)}
-
-    inside =
-      for child <- xml_element(element, :content),
-          Record.is_record(child, :xmlElement),
-          do: simplify(child)
-
-    {Atom.to_string(xml_element(element, :name)), attributes, inside}
   end
 end

@@ -70,8 +70,8 @@ Out of scope, each with its owner:
 | The tray-icon example on this API | [#7](https://github.com/jeanparpaillon/ex_dbus/issues/7) |
 | Objects added at run time, subtrees, `ObjectManager`, generated callbacks | *Later* in the story |
 
-Until #3, a served object does not answer `Introspect`: `busctl call`,
-`dbus-send` and `gdbus call` work, `busctl introspect` and `d-feet` do not.
+A served object answers `Introspect` since #3, whose design is in
+[introspection](introspection.md).
 
 ## 2. Today
 

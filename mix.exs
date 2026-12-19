@@ -30,9 +30,13 @@ defmodule DBus.MixProject do
   # Run "mix help compile.app" to learn about applications.
   def application do
     [
-      extra_applications: [:logger]
+      extra_applications: extra_applications(Mix.env())
     ]
   end
+
+  # The tests read the introspection XML with the parser of OTP.
+  defp extra_applications(:test), do: [:logger, :xmerl]
+  defp extra_applications(_), do: [:logger]
 
   defp elixirc_paths(:test), do: ["lib", "test/support"]
   defp elixirc_paths(_), do: ["lib"]

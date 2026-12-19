@@ -74,6 +74,18 @@ defmodule DBus.Connection do
   defdelegate unexport(conn, path), to: :dbus_connection
 
   @doc """
+  The names of what is exported below an object path: the next element of the path
+  of each, sorted.
+
+      iex> DBus.Connection.children(conn, "/org/example")
+      ["Hello"]
+
+  Whichever process exported them counts. The path itself need not be exported.
+  """
+  @spec children(connection(), path :: String.t()) :: [String.t()]
+  defdelegate children(conn, path), to: :dbus_connection
+
+  @doc """
   Send a message.
 
   Answer a method call with `reply/3` instead, which does not send a reply the

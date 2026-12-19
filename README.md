@@ -118,6 +118,7 @@ it, and the object goes on serving.
 | is to a name that nobody owns | `ServiceUnknown` | the bus |
 | is to a path that nobody serves | `UnknownObject` | the connection |
 | is to `org.freedesktop.DBus.Peer` (`Ping`, `GetMachineId`) | its reply | the connection |
+| is to `org.freedesktop.DBus.Introspectable` (`Introspect`) | the contracts of the object, as XML | the server |
 | names an interface the object does not have | `UnknownInterface` | the server |
 | names a method the interface does not have | `UnknownMethod` | the server |
 | names no interface, and several of the object have the method | `UnknownMethod` | the server |
@@ -179,7 +180,7 @@ end
 
 | What | Issue |
 |---|---|
-| Introspection: `busctl introspect` and D-Feet do not see the methods, while `dbus-send` and `busctl call` do call them | [#3](https://github.com/jeanparpaillon/ex_dbus/issues/3) |
+| Introspection of the paths above an object: `busctl introspect` shows an object whose path it is given, but `busctl tree` and D-Feet do not find it from `/` | [#3](https://github.com/jeanparpaillon/ex_dbus/issues/3) |
 | Properties | [#4](https://github.com/jeanparpaillon/ex_dbus/issues/4) |
 | Signals sent by a server | [#5](https://github.com/jeanparpaillon/ex_dbus/issues/5) |
 | Releasing the name, and knowing that it was lost | [#6](https://github.com/jeanparpaillon/ex_dbus/issues/6) |

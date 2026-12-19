@@ -1,6 +1,7 @@
 defmodule DBus.ServerDispatchTest do
   use ExUnit.Case, async: true
 
+  import DBus.IntrospectionXml
   import ExUnit.CaptureLog
 
   alias DBus.Call
@@ -70,6 +71,21 @@ defmodule DBus.ServerDispatchTest do
     def handle_method(member, args, call, state), do: {:reply, [member, args, call], state + 1}
   end
 
+  # It has a method of the name that the library answers.
+  defmodule OwnIntrospect do
+    use DBus.Interface, name: "org.example.exdbus.OwnIntrospect"
+
+    method "Introspect"
+  end
+
+  defmodule OwnMirror do
+    use DBus.Server, interfaces: [OwnIntrospect]
+
+    @impl true
+    def handle_method(member, args, call, state), do: {:reply, [member, args, call], state + 1}
+  end
+
+  @introspectable "org.freedesktop.DBus.Introspectable"
   @shapes "org.example.exdbus.Shapes"
   @other "org.example.exdbus.Other"
   @unknown_interface "org.freedesktop.DBus.Error.UnknownInterface"
@@ -137,6 +153,49 @@ defmodule DBus.ServerDispatchTest do
       assert call.message == message
       assert call.conn == self()
       assert call.method.name == "None"
+    end
+  end
+
+  describe "the library answers Introspect" do
+    test "when the call names its interface, whatever the application has" do
+      for module <- [Mirror, OwnMirror] do
+        message = received("Introspect", interface: @introspectable)
+
+        assert {:introspect, %Call{interface: @introspectable} = call, []} =
+                 Dispatch.resolve(module, self(), message)
+
+        assert call.method.out_signature == "s"
+      end
+    end
+
+    test "when it names no interface and the application has no such method" do
+      assert {:introspect, %Call{interface: @introspectable}, []} =
+               Dispatch.resolve(Mirror, self(), received("Introspect", []))
+    end
+
+    test "but not when it names none and the application has one" do
+      assert {:ok, %Call{interface: "org.example.exdbus.OwnIntrospect"}, []} =
+               Dispatch.resolve(OwnMirror, self(), received("Introspect", []))
+    end
+
+    test "and refuses another method, or arguments" do
+      assert refused("Nope", interface: @introspectable) ==
+               {@unknown_method, "Unknown method 'Nope' on interface '#{@introspectable}'."}
+
+      assert refused("Introspect", interface: @introspectable, signature: "s", args: ["a"]) ==
+               {@invalid_args,
+                "Invalid arguments 's' to call #{@introspectable}.Introspect(), expecting ''."}
+    end
+
+    test "with the contracts of the application, the standard ones, then the children" do
+      assert [xml] = Dispatch.introspect(Mirror, ["b", "a"])
+
+      assert parse(xml) ==
+               {"node", [],
+                Enum.map(
+                  [Shapes, Other, DBus.Interfaces.Introspectable, DBus.Interfaces.Peer],
+                  &expected/1
+                ) ++ [{"node", [{"name", "a"}], []}, {"node", [{"name", "b"}], []}]}
     end
   end
 
@@ -288,6 +347,11 @@ defmodule DBus.ServerDispatchTest do
 
       assert {:reply, [_, _, %Call{sender: ":1.7", path: "/a", interface: @other}], 2} =
                Testing.call(Mirror, 1, "Shared", [], opts)
+    end
+
+    test "answers Introspect, as an object with none below it" do
+      assert {:reply, values, :state} = Testing.call(Mirror, :state, "Introspect", [])
+      assert values == Dispatch.introspect(Mirror, [])
     end
 
     test "refuses arguments that no caller could send" do

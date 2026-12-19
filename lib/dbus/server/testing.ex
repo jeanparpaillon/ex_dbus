@@ -27,6 +27,8 @@ defmodule DBus.Server.Testing do
   any other exception: the caller of a served object gets
   `org.freedesktop.DBus.Error.Failed` then, and the exception is in the log.
 
+  `"Introspect"` is answered as a server does, for an object that has none below it.
+
   After `{:noreply, state}`, `DBus.Server.reply/2` has no connection to answer on,
   and returns an error.
 
@@ -66,6 +68,9 @@ defmodule DBus.Server.Testing do
     case Dispatch.resolve(module, nil, message) do
       {:ok, call, _fds} ->
         Dispatch.handle(module, %{call | sender: opts[:sender]}, state)
+
+      {:introspect, _call, _fds} ->
+        {:reply, Dispatch.introspect(module, []), state}
 
       {:refused, error, _fds} ->
         {:error, Message.error_name(error), error |> Message.args() |> hd(), state}

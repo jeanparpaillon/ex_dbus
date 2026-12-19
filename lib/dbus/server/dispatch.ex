@@ -7,6 +7,9 @@ defmodule DBus.Server.Dispatch do
   alias DBus.Call
   alias DBus.Interface
   alias DBus.Interface.Method
+  alias DBus.Interfaces.Introspectable
+  alias DBus.Interfaces.Peer
+  alias DBus.Introspection
   alias DBus.Message
 
   require Logger
@@ -16,6 +19,11 @@ defmodule DBus.Server.Dispatch do
   @unknown_method "org.freedesktop.DBus.Error.UnknownMethod"
   @invalid_args "org.freedesktop.DBus.Error.InvalidArgs"
 
+  # What every object has besides its own interfaces. The connection answers `Peer`,
+  # whose calls never come here.
+  @standard [Introspectable, Peer]
+  @introspectable Introspectable.__dbus_interface__().name
+
   @type refusal() ::
           :unknown_interface
           | :unknown_method
@@ -24,13 +32,14 @@ defmodule DBus.Server.Dispatch do
   @doc """
   Looks a call up in the contracts of a server module.
 
-  `{:ok, call, fds}` is a call for the handler, and `{:refused, error, fds}` one
-  that is answered with `error` and that the handler does not see. `fds` are the
+  `{:ok, call, fds}` is a call for the handler. It does not see the others:
+  `{:introspect, call, fds}` is answered with `introspect/2`, and
+  `{:refused, error, fds}` with `error`. `fds` are the
   descriptors that came with the message and that nobody will read: the caller
   closes them.
   """
   @spec resolve(module(), DBus.Connection.connection() | nil, Message.t()) ::
-          {:ok, Call.t(), fds :: [non_neg_integer()]}
+          {:ok | :introspect, Call.t(), fds :: [non_neg_integer()]}
           | {:refused, error :: Message.t(), fds :: [non_neg_integer()]}
   def resolve(module, conn, message) do
     member = Message.member(message)
@@ -49,7 +58,7 @@ defmodule DBus.Server.Dispatch do
         method: method
       }
 
-      {:ok, call, unclaimed}
+      {if(interface == @introspectable, do: :introspect, else: :ok), call, unclaimed}
     else
       {:error, reason} ->
         {:refused, refusal(message, reason), Message.dbus_message(message, :fds)}
@@ -61,6 +70,8 @@ defmodule DBus.Server.Dispatch do
 
   `INTERFACE` is optional in a method call. Without it, the method is the one
   declared interface that has the member: with several, none runs by accident.
+  The contracts of the application come before `Introspectable`, which answers
+  such a call only if none of them has the member.
   """
   @spec lookup(module(), interface :: String.t() | nil, member :: String.t()) ::
           {:ok, interface :: String.t(), Method.t()} | {:error, refusal()}
@@ -72,22 +83,53 @@ defmodule DBus.Server.Dispatch do
 
     case found do
       [{name, method}] -> {:ok, name, method}
-      [] -> {:error, :unknown_method}
+      [] -> lookup_in(Introspectable, member)
       several -> {:error, {:ambiguous, Enum.map(several, &elem(&1, 0))}}
     end
   end
 
   def lookup(module, name, member) do
-    case Enum.find(module.__dbus_interfaces__(), &(&1.__dbus_interface__().name == name)) do
-      nil ->
-        {:error, :unknown_interface}
+    interfaces = module.__dbus_interfaces__() ++ [Introspectable]
 
-      interface ->
-        case Interface.fetch_method(interface, member) do
-          {:ok, method} -> {:ok, name, method}
-          :error -> {:error, :unknown_method}
-        end
+    case Enum.find(interfaces, &(&1.__dbus_interface__().name == name)) do
+      nil -> {:error, :unknown_interface}
+      interface -> lookup_in(interface, member)
     end
+  end
+
+  defp lookup_in(interface, member) do
+    case Interface.fetch_method(interface, member) do
+      {:ok, method} -> {:ok, interface.__dbus_interface__().name, method}
+      :error -> {:error, :unknown_method}
+    end
+  end
+
+  @doc """
+  Checks that the contracts of a server module are contracts, and that none is
+  named like a standard interface, which the library answers.
+  """
+  @spec check_contracts(module()) :: :ok | {:error, {:reserved_interface, String.t()}}
+  def check_contracts(module) do
+    reserved = names(@standard)
+
+    case Enum.filter(names(module.__dbus_interfaces__()), &(&1 in reserved)) do
+      [] -> :ok
+      [name | _] -> {:error, {:reserved_interface, name}}
+    end
+  end
+
+  defp names(interfaces), do: Enum.map(interfaces, & &1.__dbus_interface__().name)
+
+  @doc """
+  Describes an object, for a call that `resolve/3` found to be `:introspect`.
+
+  `children` are the names of the objects below it. The result is the values of the
+  reply.
+  """
+  @spec introspect(module(), children :: [String.t()]) :: values :: [String.t()]
+  def introspect(module, children) do
+    interfaces = Enum.map(module.__dbus_interfaces__() ++ @standard, & &1.__dbus_interface__())
+    [Introspection.to_xml(interfaces, children)]
   end
 
   @doc """

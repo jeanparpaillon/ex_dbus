@@ -94,6 +94,26 @@ defmodule DBus.ServerTest do
     end
   end
 
+  # A contract of its own, under the name of a standard one.
+  defmodule OwnPeer do
+    use DBus.Interface, name: "org.freedesktop.DBus.Peer"
+  end
+
+  for {module, contract} <- [
+        {Reserved, DBus.Interfaces.Introspectable},
+        {ReservedByName, OwnPeer}
+      ] do
+    defmodule module do
+      use DBus.Server, interfaces: [Probe.Interface, unquote(contract)]
+
+      @impl true
+      def init(test), do: {:ok, send(test, :started)}
+
+      @impl true
+      def handle_method(_member, _args, _call, state), do: {:reply, [], state}
+    end
+  end
+
   @path "/org/example/exdbus/Server"
   @probe "org.example.exdbus.Probe"
   @hello "org.example.Hello"
@@ -285,6 +305,20 @@ defmodule DBus.ServerTest do
     end
   end
 
+  test "a server does not start with a contract that the library answers", %{conn: conn} do
+    Process.flag(:trap_exit, true)
+
+    for {module, name} <- [
+          {Reserved, "org.freedesktop.DBus.Introspectable"},
+          {ReservedByName, "org.freedesktop.DBus.Peer"}
+        ] do
+      assert Server.start_link(module, self(), conn: conn, path: @path) ==
+               {:error, {:reserved_interface, name}}
+    end
+
+    refute_received :started
+  end
+
   test "other messages are for handle_info/2, which can stop the server",
        %{client: client, name: name} do
     server = start_server(Probe, self())
@@ -335,6 +369,21 @@ defmodule DBus.ServerTest do
 
       assert {{:ok, "Hello Ada"}, other_end} =
                call_with_socket(client, name, @hello, "SayHello", signature: "s", args: ["Ada"])
+
+      assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
+    end
+
+    test "are closed when the library answers", %{client: client, name: name} do
+      start_server(Hello.Server, [])
+
+      assert {{:ok, "<!DOCTYPE" <> _}, other_end} =
+               call_with_socket(
+                 client,
+                 name,
+                 "org.freedesktop.DBus.Introspectable",
+                 "Introspect",
+                 []
+               )
 
       assert :socket.recv(other_end, 0, 5_000) == {:error, :closed}
     end
