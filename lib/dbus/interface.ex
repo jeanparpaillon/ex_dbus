@@ -46,15 +46,18 @@ defmodule DBus.Interface do
   one member, one signature. A method, a signal and a property can have one name,
   since D-Bus never takes one for the other.
 
+  ## Names
+
+  The name of a method or of a signal is made of ASCII letters, digits and `_`, and does
+  not begin with a digit. That of an interface that has one has several such elements,
+  separated by dots. Another name does not compile: the bus closes the connection of who
+  sends it, in a call or in a signal.
+
+  The name of a property can be any string. Some have a `-`, which D-Bus does not forbid.
+
   ## Signals
 
-  The name of a signal is made of ASCII letters, digits and `_`, and does not begin
-  with a digit. That of its interface has several such elements, separated by dots.
-  Another name does not compile. It is not checked for a method or a property: there,
-  a wrong name is never called, while the bus closes the connection of who sends it in
-  a signal.
-
-  A type with an `h` does not compile either: a server has no way to give a file
+  A type with an `h` does not compile in a signal: a server has no way to give a file
   descriptor.
 
   `DBus.Server.emit/3` sends a signal.
@@ -529,6 +532,8 @@ defmodule DBus.Interface do
       error!(location, "method #{inspect(name)} is already declared: a member has one signature")
     end
 
+    check_sent!(module, "method #{inspect(name)}", name, "be called on", location)
+
     Module.put_attribute(module, @open_member, %Method{name: name})
   end
 
@@ -543,8 +548,16 @@ defmodule DBus.Interface do
       error!(location, "#{what} is already declared: a member has one signature")
     end
 
-    # Both names are sent with the signal, and the bus closes the connection for one
-    # that is not valid ("Valid Names").
+    check_sent!(module, what, name, "be sent from", location)
+
+    Module.put_attribute(module, @open_member, %Signal{name: name})
+  end
+
+  # The names of the member and of the interface are sent with a call and with a signal,
+  # and the bus closes the connection for one that is not valid ("Valid Names").
+  defp check_sent!(module, what, name, cannot, location) do
+    interface = Module.get_attribute(module, @interface).name
+
     if not valid_member?(name) do
       error!(
         location,
@@ -554,15 +567,13 @@ defmodule DBus.Interface do
     end
 
     # The rules are those of an error.
-    if not DBus.Error.valid_name?(interface.name) do
+    if not DBus.Error.valid_name?(interface) do
       error!(
         location,
-        "#{what} cannot be sent from #{inspect(interface.name)}, which is no valid name " <>
+        "#{what} cannot #{cannot} #{inspect(interface)}, which is no valid name " <>
           "of an interface, such as \"org.example.Hello\""
       )
     end
-
-    Module.put_attribute(module, @open_member, %Signal{name: name})
   end
 
   defp valid_member?(name) do

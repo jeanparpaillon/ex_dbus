@@ -97,7 +97,10 @@ defmodule DBus.BusCase do
     other_end
   end
 
-  defp socket_pair do
+  @doc """
+  Returns a connected pair of sockets.
+  """
+  def socket_pair do
     {:ok, listener} = :socket.open(:inet, :stream, :tcp)
     :ok = :socket.bind(listener, %{family: :inet, addr: :loopback, port: 0})
     :ok = :socket.listen(listener)

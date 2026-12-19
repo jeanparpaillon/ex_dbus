@@ -97,10 +97,11 @@ of contracts and the names of its children.
   the description of the child: the format allows either, and a tool then asks
   the child.
 - **Every attribute value is escaped** (`&`, `<`, `>`, `"`, and the line breaks and
-  tabs, which a parser would read as spaces). Names are still not
-  checked against "Valid Names". Checked with `busctl` and `gdbus`: an interface
-  named `not a name` and a method named `Say-Hello` are shown as they are, and
-  hide nothing of the others.
+  tabs, which a parser would read as spaces). The names of
+  properties are not checked against "Valid Names", nor is that of an interface with
+  nothing else. Checked with `busctl` and `gdbus`: an interface named `not a name` and
+  a method named `Say-Hello`, which no longer compiles, are shown as they are, and hide
+  nothing of the others.
 - No dependency is added: the writer is string building, and the tests parse
   with `:xmerl`, which is OTP's.
 

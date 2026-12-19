@@ -172,9 +172,9 @@ The module holds data and no behaviour: no path, no handler. `method` and
   contract has no overloading: one member, one signature. So are a name that
   is missing or is not a string, an `arg` outside of a method, a method
   inside another, and arguments whose signature passes 255 bytes.
-- Interface and member names are not checked against "Valid Names" of the
-  specification: erlang-dbus exports no check for them. A name the bus would
-  refuse is never called.
+- The names of a method and of its interface are checked against "Valid Names" of
+  the specification since 11.1, when a client began to call them by the contract
+  ([client](client.md), §3.5).
 - `.formatter.exs` exports `locals_without_parens` for `method`, `arg` and
   `object`, so that `mix format` keeps them as written above in a project
   that imports ex_dbus's formatter configuration.

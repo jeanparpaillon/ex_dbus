@@ -100,4 +100,14 @@ defmodule DBus.Bus do
   """
   @spec remove_match(GenServer.server(), match_rule()) :: :ok | {:error, term()}
   defdelegate remove_match(bus, rule), to: :dbus_bus
+
+  @doc false
+  # "Bus names" of the specification: the elements of a unique name may begin with a
+  # digit. The bus closes the connection that writes another one in a message.
+  @spec valid_name?(term()) :: boolean()
+  def valid_name?(name) when is_binary(name) and byte_size(name) <= 255 do
+    name =~ ~r/\A(:[\w-]+(\.[\w-]+)+|[A-Za-z_-][\w-]*(\.[A-Za-z_-][\w-]*)+)\z/
+  end
+
+  def valid_name?(_name), do: false
 end

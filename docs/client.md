@@ -153,7 +153,7 @@ functions of its own like any other.
 | `{:connection_down, reason}` | the connection ended before the reply, or there is none |
 | `{:marshal, reason}` | an argument does not fit its type, and nothing was sent |
 | `{:invalid_destination, name}` | `destination` is the name of no connection, and nothing was sent |
-| `{:undeclared, member}` | the contract has no such method or property, and nothing was sent |
+| `{:unknown_method, name}`, `{:unknown_property, name}` | the contract has no such member, and nothing was sent |
 | `{:unix_fd, member}` | the method takes or returns a file descriptor, and nothing was sent |
 | `{:bad_reply, signature}` | the service does not follow the contract (§3.3) |
 

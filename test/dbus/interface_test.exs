@@ -267,20 +267,23 @@ defmodule DBus.InterfaceTest do
   end
 
   describe "refused when it compiles:" do
-    test "a signal whose name cannot be sent" do
-      for name <- ["", "Two words", "a-b", "a.b", "1st", "Né", String.duplicate("a", 256)] do
-        assert %{line: 3, description: description} = refused("signal #{inspect(name)}")
-        assert description =~ "is no valid name"
+    test "a method or a signal whose name cannot be sent" do
+      for member <- ["method", "signal"],
+          name <- ["", "Two words", "a-b", "a.b", "1st", "Né", String.duplicate("a", 256)] do
+        assert %{line: 3, description: description} = refused("#{member} #{inspect(name)}")
+        assert description =~ "#{member} #{inspect(name)} is no valid name"
       end
 
       assert %{line: 3, description: "the name of a signal" <> _} = refused("signal :frob")
     end
 
-    test "a signal in an interface whose name cannot be sent" do
-      for name <- ["Hello", "org.example.", "org.1st", "org.a-b"] do
+    test "a method or a signal in an interface whose name cannot be sent" do
+      for name <- ["Hello", "org.example.", "org.1st", "org.a-b"],
+          {member, cannot} <- [{"method", "be called on"}, {"signal", "be sent from"}] do
         use = "use DBus.Interface, name: #{inspect(name)}"
-        assert %{line: 4, description: description} = refused(~s(method "A"\nsignal "B"), use)
-        assert description =~ "cannot be sent from #{inspect(name)}"
+        source = ~s(property "a-b", "s", :read\n#{member} "B")
+        assert %{line: 4, description: description} = refused(source, use)
+        assert description =~ "cannot #{cannot} #{inspect(name)}"
       end
     end
 

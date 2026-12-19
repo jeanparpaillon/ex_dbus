@@ -79,6 +79,7 @@ defmodule DBus.MixProject do
         Server: [DBus.Server, DBus.Call, DBus.Server.Testing],
         Errors: [~r/^DBus\.Error/],
         Service: [DBus.Service],
+        Client: [DBus.RemoteObject],
         "Bus and messages": [
           DBus,
           DBus.Bus,

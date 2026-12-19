@@ -31,7 +31,14 @@ defmodule DBus.IntrospectionTest do
     # Not "\r\n": xmerl reads the two references as one line break.
     annotation "&amp;", "two\nlines\tand\rmore"
 
-    method "<>" do
+    property "<>", "s", :read
+  end
+
+  # The name of an argument can be anything, and that of a method cannot.
+  defmodule OddArgument do
+    use DBus.Interface, name: "org.example.exdbus.OddArgument"
+
+    method "Frob" do
       arg "a & b", "s", :in
     end
   end
@@ -158,10 +165,12 @@ defmodule DBus.IntrospectionTest do
   end
 
   test "names and values that are markup come back whole" do
-    assert parse(Interface.to_xml(Odd)) == {"node", [], [expected(Odd)]}
+    for module <- [Odd, OddArgument] do
+      assert parse(Interface.to_xml(module)) == {"node", [], [expected(module)]}
+    end
 
     assert {"interface", [{"name", ~s(a&b <"c"> 'd' é)}],
-            [{"annotation", [_name, {"value", "two\nlines\tand\rmore"}], []} | _methods]} =
+            [{"annotation", [_name, {"value", "two\nlines\tand\rmore"}], []} | _members]} =
              expected(Odd)
   end
 

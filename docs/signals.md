@@ -113,8 +113,8 @@ A `CompileError` at the line of the declaration, besides those that a method has
 
 - `arg/3` in a signal, or `arg/2` in a method. The text says which to write;
 - **a name that is not a valid member name**, and a signal in a contract whose interface
-  name is not valid ("Valid Names"). The names of methods and properties stay unchecked: a
-  wrong one is never called. That of a signal is sent, and costs the connection (§2);
+  name is not valid ("Valid Names"). The name of a property stays unchecked, and that of a
+  method was until 11.1 ([client](client.md), §3.5). That of a signal is sent, and costs the connection (§2);
 - **a type with an `h`**, as for a property: nothing in the API of a server gives a
   descriptor.
 

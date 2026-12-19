@@ -7,6 +7,7 @@ defmodule DBus.Server.Emitter do
   # `DBus.Server.Testing` there is no connection, and a signal goes to the process that
   # runs the test.
 
+  alias DBus.Bus
   alias DBus.Connection
   alias DBus.Interface
   alias DBus.Interfaces.Properties
@@ -139,15 +140,7 @@ defmodule DBus.Server.Emitter do
         :ok
 
       {:ok, name} ->
-        if valid_bus_name?(name), do: :ok, else: {:error, {:invalid_destination, name}}
+        if Bus.valid_name?(name), do: :ok, else: {:error, {:invalid_destination, name}}
     end
   end
-
-  # "Bus names" of the specification: the elements of a unique name may begin with a
-  # digit.
-  defp valid_bus_name?(name) when is_binary(name) and byte_size(name) <= 255 do
-    name =~ ~r/\A(:[\w-]+(\.[\w-]+)+|[A-Za-z_-][\w-]*(\.[A-Za-z_-][\w-]*)+)\z/
-  end
-
-  defp valid_bus_name?(_name), do: false
 end
