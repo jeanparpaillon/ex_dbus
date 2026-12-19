@@ -1,11 +1,12 @@
 # Rules for coding agents, shipped with the package
 
-**Feature:** none filed yet
+**Feature:** [erlang-dbus#112](https://github.com/jeanparpaillon/erlang-dbus/issues/112)
 **Repository:** ex_dbus. The part of erlang-dbus is in
 [its own document](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/coding-agents.md),
 and the order of the two in
 [the plan](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/plans/usage-rules.md)
 **State:** agreed on 2026-12-19, in tasks 13.1 and 13.2
+([#39](https://github.com/jeanparpaillon/ex_dbus/issues/39) and [#40](https://github.com/jeanparpaillon/ex_dbus/issues/40))
 **Baseline:** `next` at `fd5d36c`, usage_rules 1.3.1, ex_doc 0.40.5
 
 A package may ship a file, `usage-rules.md`, that tells a coding agent how to use it.
