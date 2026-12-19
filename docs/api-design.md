@@ -92,7 +92,7 @@ defmodule Hello.Server do
 
   @impl true
   def handle_method("SayHello", [name], _call, state) do
-    DBus.Server.emit(Hello.Interface, "Greeted", [name])
+    :ok = DBus.Server.emit(Hello.Interface, "Greeted", [name])
     {:reply, ["#{state.greeting} #{name}"], state}
   end
 
@@ -173,7 +173,8 @@ children = [
   Any other exception becomes `org.freedesktop.DBus.Error.Failed`.
 - `DBus.Server.emit(interface, signal, args)` is called from the server process
   and emits from that object's path. The arguments are checked against the
-  contract.
+  contract, and `{:error, reason}` says that nothing was sent
+  ([signals](signals.md), §3.3).
 
 ## Features
 
@@ -210,8 +211,9 @@ tests.
 - **F2.5** Signal emission validated against the contract.
 - **F2.6** `PropertiesChanged` emitted automatically after a successful `Set`,
   according to the property's policy, plus
-  `DBus.Server.properties_changed(interface, names)` for changes that start
-  inside the application.
+  `DBus.Server.properties_changed(interface, values)`, with the new value of each
+  property, for changes that start inside the application
+  ([signals](signals.md), §3.4).
 - **F2.7** Compile-time warning when a method or property of a declared
   interface has no matching handler clause.
 

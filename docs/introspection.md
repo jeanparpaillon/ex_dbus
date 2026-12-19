@@ -46,7 +46,7 @@ Out of scope, each with its owner:
 | `signal` in the XML | [#5](https://github.com/jeanparpaillon/ex_dbus/issues/5), with the declaration |
 | A contract read from an XML file (F1.3), `ObjectManager` (F3.7), servers of a subtree (F3.6) | *Later* in the story |
 
-A contract can only declare methods today. #4 and #5 each add their element to
+A contract could only declare methods then. #4 and #5 each added their element to
 the writer of §3.2 in the task that adds their macro: the writer is complete at
 every step for what a contract can say, and #3 does not wait for them.
 

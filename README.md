@@ -32,8 +32,8 @@ For `mix format` to keep the declarations below without parentheses, add
 
 ## Serving an object
 
-It takes three modules. The **contract** is the interface: its properties and
-its methods, with their types as D-Bus writes them.
+It takes three modules. The **contract** is the interface: its properties, its
+methods and its signals, with their types as D-Bus writes them.
 
 ```elixir
 defmodule Hello.Interface do
@@ -45,13 +45,17 @@ defmodule Hello.Interface do
     arg "name", "s", :in
     arg "message", "s", :out
   end
+
+  signal "Greeted" do
+    arg "name", "s"
+  end
 end
 ```
 
 The **server** implements it. It is a process that serves one object path, and
 has a state, as a `GenServer` does. A handler gets the arguments as a list, and
 returns the values of the reply as another. A property has a getter, and a setter
-if it can be written.
+if it can be written. A signal is emitted from any callback.
 
 ```elixir
 defmodule Hello.Server do
@@ -62,6 +66,7 @@ defmodule Hello.Server do
 
   @impl true
   def handle_method("SayHello", [name], _call, state) do
+    :ok = DBus.Server.emit(Hello.Interface, "Greeted", [name])
     {:reply, ["#{state.greeting} #{name}"], state}
   end
 
@@ -117,7 +122,8 @@ to a tool that asks, with nothing to add:
 busctl --user introspect org.example.Hello /org/example/Hello
 ```
 
-It lists `.SayHello` and `.Greeting`, with its value, under `org.example.Hello`.
+It lists `.SayHello`, `.Greeted`, and `.Greeting` with its value, under
+`org.example.Hello`.
 `busctl --user tree org.example.Hello` and D-Feet find the object by its name alone.
 
 A client reads the property:
@@ -132,6 +138,16 @@ It prints `s "Hi"`. A client changes it too, and the next call of `SayHello` rep
 ```sh
 busctl --user set-property org.example.Hello /org/example/Hello org.example.Hello Greeting s Hey
 ```
+
+The clients that listen are told of both, the greetings and the changes of the
+property. Leave this running, then call `SayHello` and set `Greeting` again:
+
+```sh
+dbus-monitor --session "type='signal',path='/org/example/Hello'"
+```
+
+It prints the signal `Greeted` with `string "Ada"`, and `PropertiesChanged` with the
+new value.
 
 A handler that takes its time delays the calls to its object only. A server that
 crashes is started again without the others. When the connection is lost, the
@@ -159,6 +175,7 @@ are answered for it, and the object goes on serving.
 | reads a property that is `:write` | `AccessDenied` | the server |
 | writes a property that is `:read` | `PropertyReadOnly` | the server |
 | writes a property with a value of another type, even if it fits | `InvalidArgs` | the server |
+| writes a property whose getter then fails, so that the change cannot be announced | the error of the getter, though the property is written | the handler |
 | reads all the properties of an interface (`GetAll`) | those that can be read, but for the ones whose getter fails | the server, from its getters |
 | fits the contract | what the handler, the getter or the setter answers | the handler |
 | fits it, and the handler raises an exception | `Failed`, and the exception is logged | the server |
@@ -201,6 +218,27 @@ end
 Nothing keeps track of these calls: if nobody answers, the caller waits for its
 own timeout.
 
+### Signals
+
+`DBus.Server.emit/3` sends a signal of the contract to every client that has a match
+rule for it, and to one connection with `destination:`. What does not fit the contract
+is not sent: the result is then `{:error, reason}`, and `:ok = DBus.Server.emit(...)`
+keeps it from going unseen.
+
+A property that a client sets is announced by the server. `emits_changed:`, in the
+contract, says what the clients get: the value (`true`, the default), the name alone
+(`:invalidates`), or nothing (`false`). The application announces the changes that it
+makes itself:
+
+```elixir
+def handle_info({:locale, greeting}, state) do
+  :ok = DBus.Server.properties_changed(Hello.Interface, %{"Greeting" => greeting})
+  {:noreply, %{state | greeting: greeting}}
+end
+```
+
+Only the process of the object can do either. Another process sends it a message.
+
 ### Testing a server
 
 `DBus.Server.Testing.call/5` runs a handler with a given state, and needs no bus.
@@ -224,23 +262,28 @@ test "has a greeting that a client can change" do
 end
 ```
 
+A signal that the server emits is a message to the process of the test.
+
+```elixir
+test "tells who was greeted" do
+  DBus.Server.Testing.call(Hello.Server, %{greeting: "Hi"}, "SayHello", ["Ada"])
+  assert_received {:dbus_signal, Hello.Interface, "Greeted", ["Ada"]}
+end
+```
+
 ### Not there yet
 
 | What | Issue |
 |---|---|
-| Signals sent by a server, the one that announces a change of property included | [#5](https://github.com/jeanparpaillon/ex_dbus/issues/5) |
 | Releasing the name, and knowing that it was lost | [#6](https://github.com/jeanparpaillon/ex_dbus/issues/6) |
 | Calling the service of another program through its contract | [#8](https://github.com/jeanparpaillon/ex_dbus/issues/8) |
 | Receiving the signals of another program | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
 
-Until #5, a property that changes is announced to nobody, and yet its object says, when
-introspected, that it is: a client may then keep a value that is no longer the right
-one. A property declared with `emits_changed: false` does not say so.
-
 The design is in [the API design](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md),
 [the design of method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md),
-[that of introspection](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/introspection.md) and
-[that of properties](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/properties.md).
+[that of introspection](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/introspection.md),
+[that of properties](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/properties.md) and
+[that of signals](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/signals.md).
 
 ## Running the tests
 

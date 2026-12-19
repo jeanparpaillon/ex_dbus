@@ -42,9 +42,10 @@ defmodule DBus.ExampleTest.Bus do
   @moduletag :dbus_send
   @moduletag :busctl
 
-  test "the commands of the README start the example, call it, and change its property",
+  test "the commands of the README start the example, call it, change its property, and " <>
+         "show its signals",
        %{client: client} do
-    [run, call, introspect, get, set] = Readme.blocks("sh")
+    [run, call, introspect, get, set, monitor] = Readme.blocks("sh")
 
     :ok = Connection.subscribe(client.conn)
     rule = [type: :signal, member: "NameOwnerChanged", arg: {0, "org.example.Hello"}]
@@ -59,12 +60,44 @@ defmodule DBus.ExampleTest.Bus do
 
     output = sh(introspect)
     assert output =~ ~r/^\.SayHello +method /m
+    assert output =~ ~r/^\.Greeted +signal +s /m
     assert output =~ ~r/^\.Greeting +property +s +"Hi" +emits-change writable/m
 
     assert sh(get) == ~s(s "Hi"\n)
     assert sh(set) == ""
     assert sh(get) == ~s(s "Hey"\n)
     assert sh(call) =~ ~s(string "Hey Ada")
+
+    # Nothing says that the monitor listens, but a signal that it prints.
+    port = start(monitor)
+    printed = monitored(port, "member=Greeted", fn -> sh(call) end)
+    assert printed =~ ~r/member=Greeted\n +string "Ada"/
+
+    assert sh(set) == ""
+    printed = monitored(port, ~s(string "Hey"), fn -> :ok end)
+    assert printed =~ ~r/member=PropertiesChanged\n +string "org.example.Hello"/
+  end
+
+  # What is printed, up to a text and the end of its signal. `again` is done as long as
+  # nothing comes.
+  defp monitored(port, text, again, output \\ "", tries \\ 50) do
+    if output =~ ~r/#{text}.*\n.*\n/ do
+      output
+    else
+      again.()
+
+      receive do
+        {^port, {:data, data}} ->
+          monitored(port, text, again, output <> data, tries)
+
+        {^port, {:exit_status, status}} ->
+          flunk("the monitor ended with the status #{status}:\n#{output}")
+      after
+        100 ->
+          if tries == 0, do: flunk("the monitor did not print #{text}:\n#{output}")
+          monitored(port, text, again, output, tries - 1)
+      end
+    end
   end
 
   defp sh(command) do

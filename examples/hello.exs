@@ -13,6 +13,10 @@ defmodule Hello.Interface do
     arg "name", "s", :in
     arg "message", "s", :out
   end
+
+  signal "Greeted" do
+    arg "name", "s"
+  end
 end
 
 defmodule Hello.Server do
@@ -23,6 +27,7 @@ defmodule Hello.Server do
 
   @impl true
   def handle_method("SayHello", [name], _call, state) do
+    :ok = DBus.Server.emit(Hello.Interface, "Greeted", [name])
     {:reply, ["#{state.greeting} #{name}"], state}
   end
 

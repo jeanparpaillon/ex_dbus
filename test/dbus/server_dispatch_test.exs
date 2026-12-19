@@ -797,6 +797,11 @@ defmodule DBus.ServerDispatchTest do
       assert Testing.call(Hello.Server, state, "SayHello", ["Ada"]) == {:reply, ["Hi Ada"], state}
     end
 
+    test "gives the signals of the handler to the process of the test" do
+      Testing.call(Hello.Server, %{greeting: "Hi"}, "SayHello", ["Ada"])
+      assert_received {:dbus_signal, Hello.Interface, "Greeted", ["Ada"]}
+    end
+
     test "returns the error of a call that is refused, and the state as it was" do
       assert Testing.call(Hello.Server, :state, "SayHello", [3], signature: "i") ==
                {:error, @invalid_args,
