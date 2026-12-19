@@ -71,9 +71,8 @@ link: the file is read from another project.
 | Calling a service | Through its contract, with `DBus.RemoteObject`, in the process that waits. An object that calls itself waits for itself |
 | Not there | Receiving signals through a contract ([#9](https://github.com/jeanparpaillon/ex_dbus/issues/9)), `ObjectManager`, objects added at run time. Say so rather than invent it |
 
-The row on calling a service is written with 13.2, when `DBus.RemoteObject` is there
-([client.md](client.md)). Until then, "Not there" says that a call is built with
-`DBus.Message.method_call/3` and sent with `DBus.RPC.call/3`.
+The client ([client.md](client.md)) came before 13.1, which so says that a service is called through
+its contract, in one rule. 13.2 says how.
 
 Then the four blocks of `examples/hello.exs`.
 

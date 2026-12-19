@@ -59,14 +59,15 @@ defmodule DBus.MixProject do
       maintainers: ["Mihai Potra"],
       licenses: ["Apache-2.0"],
       links: %{"GitHub" => @source_url},
-      files: ~w(lib .formatter.exs LICENSE.md mix.exs README.md)
+      files: ~w(lib .formatter.exs LICENSE.md mix.exs README.md usage-rules.md)
     ]
   end
 
   defp docs do
     [
       main: "readme",
-      extras: ["README.md", "guides/tray-icon.md"],
+      # The rules for coding agents are a page, so that ex_doc checks what they refer to.
+      extras: ["README.md", "guides/tray-icon.md", "usage-rules.md"],
       groups_for_modules: [
         Contract: [
           DBus.Interface,

@@ -33,6 +33,11 @@ defmodule DBus.ExampleTest do
     assert Enum.join(Readme.blocks("elixir"), "\n") == CodeBlocks.script("examples/hello.exs")
   end
 
+  test "the rules for coding agents show examples/hello.exs" do
+    blocks = "usage-rules.md" |> File.read!() |> CodeBlocks.blocks("elixir")
+    assert Enum.join(blocks, "\n") == CodeBlocks.script("examples/hello.exs")
+  end
+
   test "the guide of the tray icon shows examples/tray_icon.exs" do
     blocks = "guides/tray-icon.md" |> File.read!() |> CodeBlocks.blocks("elixir")
     assert Enum.join(blocks, "\n") == CodeBlocks.script("examples/tray_icon.exs")

@@ -67,6 +67,14 @@ jobs:
       - name: Run Credo
         run: mix credo --strict
 
+      # In `:dev', which ex_doc is a dependency of. It fails on a reference to a function
+      # that does not exist, in `usage-rules.md' too: a coding agent does what that says.
+      - name: Build the documentation (warnings as errors)
+        if: "${{ matrix.otp == '29' }}"
+        env:
+          MIX_ENV: dev
+        run: mix docs --warnings-as-errors
+
       - name: Restore PLT cache
         uses: actions/cache@v6
         with:
