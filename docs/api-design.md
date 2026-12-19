@@ -1,7 +1,7 @@
 # Server-side API design
 
 Status: decided on 2026-12-18. The server side is implemented, but for F1.3 and F3.5
-to F3.7, and a client calls it: F5.1 and F5.3. Stage 4 and F5.2 are not.
+to F3.7, and so is the client, stage 5. Stage 4 is not.
 Tracked as the story
 [#1](https://github.com/jeanparpaillon/ex_dbus/issues/1),
 whose features are cut by outcome and cite the feature numbers below.
@@ -261,7 +261,9 @@ collisions between interfaces are resolved) is still to be specified.
   function for each method and property, which takes a `DBus.RemoteObject`, a struct that
   says where the object is ([client](client.md)). A file descriptor is a value as another,
   on both sides ([file descriptors](file-descriptors.md)).
-- **F5.2** Signal subscription through the proxy, including the match rule.
+- **F5.2** Signal subscription through the remote object, including the match rule, and the
+  changes of its properties. The process that subscribes receives a message for each
+  ([receiving signals](receiving-signals.md)).
 - **F5.3** The properties of a remote object, read and written through
   `DBus.Interfaces.Properties`, which is a contract as the others (F1.5).
 

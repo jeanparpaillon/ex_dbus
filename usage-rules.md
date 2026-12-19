@@ -17,19 +17,15 @@ version that they come with. The documentation is in the `lib/` beside this file
 - Start `{DBus, [:session]}`, or `:system`, once for each bus, then the service with `bus: :session`, in the
   supervision tree of the application. The service stops with its connection, and its supervisor starts it again.
 
-## Contract
+## Contract and server
 
 - An argument has one complete type: `"s"`, `"as"`, `"a{sv}"`, `"(su)"`. Two strings are two `arg`, not `"ss"`.
 - `emits_changed:` of a property is `true`, `:invalidates`, `:const` or `false`.
-
-## Server
-
 - `c:DBus.Server.handle_method/4` takes the arguments as a list, and returns the values as a list, even for one:
   `{:reply, ["Hi Ada"], state}`. It is `{:reply, [], state}` for none. Never return a type: the contract has it.
 - `c:DBus.Server.handle_get/3` returns a bare value, `{:reply, value, state}`, and `c:DBus.Server.handle_set/4`
   returns `{:ok, state}`. Each is required if a property can be read, or written.
-- Names of members are strings, as the contract writes them: `"SayHello"`. Strings are binaries, dictionaries
-  are maps, and structures are tuples.
+- Names of members are strings: `"SayHello"`. Strings are binaries, dictionaries are maps, structures are tuples.
 - **Do not write what is answered for you.** A handler only sees a call that fits the contract. Unknown methods,
   wrong types, `Introspectable`, `Properties` and `Peer` never reach it: no clause, and no contract, for them.
 - Refuse a call with `{:error, "org.example.Hello.Error.NoName", "text", state}`, or
@@ -62,9 +58,8 @@ version that they come with. The documentation is in the `lib/` beside this file
 
 ## Tests
 
-- `DBus.Server.Testing.call/5`, `DBus.Server.Testing.get/4` and `DBus.Server.Testing.set/5` run a handler without
-  a bus. A signal is then a message to the test: `{:dbus_signal, Hello.Interface, "Greeted", ["Ada"]}`. What needs
-  a bus has one with `dbus-run-session -- mix test`.
+- `DBus.Server.Testing.call/5`, and `get/4` and `set/5` beside it, run a handler without a bus. Its signals are then
+  messages: `{:dbus_signal, Hello.Interface, "Greeted", ["Ada"]}`. For a bus, `dbus-run-session -- mix test`.
 
 ## Calling a service
 
@@ -74,6 +69,12 @@ version that they come with. The documentation is in the `lib/` beside this file
   **Close a file descriptor that you receive**, with `:dbus_fd.close/1`. One that you give stays yours.
 - The process that calls waits for the reply, 5 seconds or the `timeout:` of the remote object. A handler that
   calls holds its object, and **an object that calls itself** waits for itself: call from a task.
+- `DBus.RemoteObject.subscribe/3`, with the name of a signal, returns `{:ok, ref}`. The process then receives
+  `{:dbus_signal, ref, "Greeted", ["Ada"]}`. Add no match rule, and do not use `DBus.Connection.subscribe/1`.
+- `DBus.RemoteObject.watch/2` does it for the properties: `{:dbus_properties, ref, %{"Greeting" => "Hey"}, names}`,
+  with the `names` of those to read again. **Watch first, then read** with `DBus.RemoteObject.get_all/2`.
+- Both end with the connection, and `{:DOWN, ref, :process, pid, reason}` says so. Subscribe in `init/1`, and stop
+  on it: the supervisor starts the process again.
 
 ```elixir
 hello = DBus.RemoteObject.new(:session, "org.example.Hello", "/org/example/Hello")
@@ -95,8 +96,7 @@ end
 
 ## Not there
 
-Say so rather than invent it: receiving signals through a contract, `ObjectManager`, objects added to a service
-once it runs, and a contract read from XML.
+Say so rather than invent it: `ObjectManager`, objects added to a service once it runs, a contract read from XML.
 
 ## Example
 

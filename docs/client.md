@@ -28,9 +28,9 @@ Out of scope:
 
 | What | Where |
 |---|---|
-| Receiving signals, and hearing that a property changed | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
+| Receiving signals, and hearing that a property changed | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9), built since ([receiving signals](receiving-signals.md)) |
 | A contract made from the introspection data of a remote object | *Later* in the story |
-| A cache of the properties | not planned: without `PropertiesChanged` it would be wrong |
+| A cache of the properties | not planned: an application keeps its own with `watch/2`, of the same feature |
 | Methods that take or return a file descriptor | [#41](https://github.com/jeanparpaillon/ex_dbus/issues/41), built since ([file descriptors](file-descriptors.md)) |
 
 ## 2. What is there

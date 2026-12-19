@@ -24,7 +24,7 @@ Out of scope:
 | What | Where |
 |---|---|
 | Contracts read from the XML files that these interfaces ship as | F1.3, later |
-| Calling the watcher, and hearing of its restarts, through a generated proxy | [#8](https://github.com/jeanparpaillon/ex_dbus/issues/8) and [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
+| Calling the watcher, and hearing of its restarts, through a generated proxy | [#8](https://github.com/jeanparpaillon/ex_dbus/issues/8) and [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9), built since ([receiving signals](receiving-signals.md)) |
 | A library to write tray icons, with submenus and images | not planned |
 
 ## 2. What is there
@@ -119,7 +119,8 @@ a new owner.
 - A `DBus.Proxy` closes the file descriptors of the signals it receives, and stops with its
   connection. Its supervisor starts it again after the service.
 
-[#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) will make this shorter.
+[#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) came after this ([receiving signals](receiving-signals.md)): with `DBus.RemoteObject.subscribe/3`, it can be
+shorter.
 
 ### 3.5 The documents
 

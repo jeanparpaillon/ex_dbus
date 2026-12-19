@@ -12,8 +12,8 @@ native implementation of the protocol: there is no binding to `libdbus`.
 [Serving an object](#serving-an-object) works: its methods, properties and signals, and
 the name of the service. A desktop can see it: the guide
 [An icon in the tray](guides/tray-icon.md) serves an icon and its menu.
-[Calling an object](#calling-an-object) of another program works too, from its contract.
-Receiving its signals [is not there yet](#not-there-yet).
+[Calling an object](#calling-an-object) of another program works too, from its contract, and
+so does [receiving its signals](#receiving-its-signals).
 
 It is not on Hex: the `ex_dbus` 0.1 found there is the previous API, which has
 nothing in common with this one.
@@ -412,6 +412,55 @@ end
 `DBus.RemoteObject` lists the reasons. A call waits 5 seconds for its reply, unless the remote
 object has another `timeout`, as `%{hello | timeout: 30_000}`.
 
+### Receiving its signals
+
+A process subscribes to a signal of the contract, and watches its properties. It then receives
+a message for each signal, and for each change. This one prints who is greeted, and keeps the
+properties up to date:
+
+```elixir
+defmodule Hello.Watcher do
+  use GenServer
+
+  alias DBus.RemoteObject
+
+  def start_link(hello), do: GenServer.start_link(__MODULE__, hello)
+
+  @impl true
+  def init(hello) do
+    {:ok, greeted} = RemoteObject.subscribe(hello, Hello.Interface, "Greeted")
+    {:ok, changes} = RemoteObject.watch(hello, Hello.Interface)
+    {:ok, values} = RemoteObject.get_all(hello, Hello.Interface)
+    {:ok, %{greeted: greeted, changes: changes, values: values}}
+  end
+
+  @impl true
+  def handle_info({:dbus_signal, ref, "Greeted", [name]}, %{greeted: ref} = state) do
+    IO.puts("#{name} was greeted")
+    {:noreply, state}
+  end
+
+  def handle_info({:dbus_properties, ref, changed, _invalidated}, %{changes: ref} = state) do
+    {:noreply, %{state | values: Map.merge(state.values, changed)}}
+  end
+
+  def handle_info({:DOWN, _ref, :process, _pid, reason}, state) do
+    {:stop, {:connection_down, reason}, state}
+  end
+end
+```
+
+- **It watches, then reads.** The other way round, a change between the two would be lost.
+- **`:DOWN` says that the connection is lost**, and the subscriptions with it. This process stops,
+  and its supervisor starts it again: it subscribes and reads anew, on the next connection.
+- `invalidated` has the names of the properties that changed without their value. The service
+  decides so in its contract, with `emits_changed: :invalidates`.
+- Subscribing works before the service is there. Reading does not, and this process then does not
+  start.
+
+The process receives what that service sends, and no other program in its place. A subscription
+ends with its process, or with `DBus.RemoteObject.unsubscribe/2`.
+
 ### A service written by others
 
 Its contract is written from its documentation, or from what `busctl introspect` prints. It
@@ -495,9 +544,9 @@ bus = DBus.RemoteObject.bus(:session)
 
 ## Not there yet
 
-| What | Issue |
-|---|---|
-| Receiving the signals of another program | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
+`ObjectManager`, objects added to a service once it runs, and a contract read from the
+introspection of an object: they come later in
+[the story](https://github.com/jeanparpaillon/ex_dbus/issues/1).
 
 The design of the whole is in [the API design](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/api-design.md),
 [the design of method calls](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/method-calls.md),
@@ -505,8 +554,9 @@ The design of the whole is in [the API design](https://github.com/jeanparpaillon
 [that of properties](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/properties.md),
 [that of signals](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/signals.md),
 [that of file descriptors](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/file-descriptors.md),
-[that of names](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/names.md) and
-[that of the client](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/client.md).
+[that of names](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/names.md),
+[that of the client](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/client.md) and
+[that of receiving signals](https://github.com/jeanparpaillon/ex_dbus/blob/next/docs/receiving-signals.md).
 
 ## Running the tests
 

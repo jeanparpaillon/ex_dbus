@@ -53,6 +53,8 @@ end
 defmodule DBus.ExampleTest.Bus do
   use DBus.BusCase
 
+  import ExUnit.CaptureIO
+
   alias DBus.Connection
   alias DBus.ExampleTest.Readme
   alias DBus.Message
@@ -108,6 +110,46 @@ defmodule DBus.ExampleTest.Bus do
     assert sh(set) == ""
     printed = monitored(port, ~s(string "Hey"), fn -> :ok end)
     assert printed =~ ~r/member=PropertiesChanged\n +string "org.example.Hello"/
+
+    watches_the_example(bindings[:hello])
+  end
+
+  # The client of the README that receives signals, with the example in the other program.
+  defp watches_the_example(hello) do
+    [watcher] = Readme.calling("Receiving its signals")
+    {{:module, module, _beam, _result}, _bindings} = Code.eval_string(watcher)
+
+    printed =
+      capture_io(fn ->
+        {:ok, pid} = module.start_link(hello)
+        assert :sys.get_state(pid).values == %{"Greeting" => "Hey"}
+
+        {:ok, "Hey Ada"} = Hello.Interface.say_hello(hello, "Ada")
+        :ok = Hello.Interface.set_greeting(hello, "Hello")
+        # The signals come in their order.
+        await_values(pid, %{"Greeting" => "Hello"})
+
+        ref = Process.monitor(pid)
+        Process.unlink(pid)
+        Process.exit(DBus.get_conn(:session), :kill)
+        assert_receive {:DOWN, ^ref, :process, ^pid, {:connection_down, _reason}}, 5_000
+      end)
+
+    assert printed == "Ada was greeted\n"
+  end
+
+  defp await_values(pid, values, tries \\ 500) do
+    cond do
+      :sys.get_state(pid).values == values ->
+        :ok
+
+      tries == 0 ->
+        flunk("the values are still #{inspect(:sys.get_state(pid).values)}")
+
+      true ->
+        Process.sleep(10)
+        await_values(pid, values, tries - 1)
+    end
   end
 
   # The service is played here, by its unique name: the bus may be that of a desktop.

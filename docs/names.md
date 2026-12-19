@@ -38,7 +38,7 @@ Out of scope, each with its owner:
 | What | Where |
 |---|---|
 | Bus activation (`.service` files), the policy files of the system bus | not planned |
-| Following the names of other programs (`NameOwnerChanged`) | [#8](https://github.com/jeanparpaillon/ex_dbus/issues/8) and [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
+| Following the names of other programs (`NameOwnerChanged`) | [#8](https://github.com/jeanparpaillon/ex_dbus/issues/8) and [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9), built since ([receiving signals](receiving-signals.md)) |
 | A bus that takes time to come back (§3.6) | [erlang-dbus#105](https://github.com/jeanparpaillon/erlang-dbus/issues/105) |
 
 ## 2. What is there

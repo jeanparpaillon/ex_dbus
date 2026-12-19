@@ -57,7 +57,7 @@ Out of scope, each with its owner:
 
 | What | Where |
 |---|---|
-| Receiving the signals of another program | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9) |
+| Receiving the signals of another program | [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9), built since ([receiving signals](receiving-signals.md)) |
 | `InterfacesAdded` and `InterfacesRemoved` | F3.7, *Later* in the story |
 | Refusing what is invalid in a message that is received, and sizes over the limits | [erlang-dbus#83](https://github.com/jeanparpaillon/erlang-dbus/issues/83) |
 
