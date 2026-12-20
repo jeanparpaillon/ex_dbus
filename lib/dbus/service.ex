@@ -71,7 +71,7 @@ defmodule DBus.Service do
   When one step fails, nothing is left of the others, and the reason says which:
 
     * `{:no_bus, bus}` - `DBus` is not started under this address or this name, or
-      has no connection at the moment;
+      has no connection at the moment and does not wait for one;
     * `{:object, path, reason}` - a server did not start;
     * `{:name_taken, name}` - another connection owns the name, and the service does
       not wait for it;
@@ -87,6 +87,12 @@ defmodule DBus.Service do
   connection ends, since the exports and the name end with it. Its supervisor
   starts it again, on the new connection. The reasons are `{:servers_down, reason}` and
   `{:connection_down, reason}`.
+
+  If the bus was started with `reconnect: true`, the service does not stop with the connection.
+  It stops its servers, waits for the next connection, and then does as at its start: the
+  servers have a new state, and the process of `notify:` is told of the name again. Without a
+  bus, it can be started too, and waits. It stops if it cannot have its objects or its name on
+  the next connection, with the reasons of a start.
 
   It is `restart: :transient`, for the one reason after which it is not started again:
   `{:shutdown, {:name_lost, name}}`.
@@ -263,19 +269,34 @@ defmodule DBus.Service do
     # and `terminate/2` runs when this process is told to stop.
     Process.flag(:trap_exit, true)
 
-    with {:ok, conn, proxy} <- fetch_bus(bus),
-         monitor = Process.monitor(conn),
-         {:ok, servers} <- start_servers(module.__dbus_objects__(), conn),
-         {:ok, owner?} <- request_name(conn, proxy, opts, servers) do
-      {:ok, %{monitor: monitor, proxy: proxy, servers: servers, opts: opts, owner?: owner?}}
-    else
-      {:error, reason} -> {:stop, reason}
-    end
+    # Before the connection is looked up: the one that comes in between is not missed.
+    service = disconnected(%{module: module, bus: bus, opts: opts, watch: watch(bus)})
+
+    with {:error, reason} <- connect(service), do: {:stop, reason}
   end
 
   @impl GenServer
   def handle_info({:DOWN, monitor, :process, _pid, reason}, %{monitor: monitor} = service) do
+    if service.watch,
+      do: {:noreply, disconnect(service)},
+      else: {:stop, {:connection_down, reason}, service}
+  end
+
+  # The bus was stopped, by `DBus.stop/1` or its supervisor: there will be no other connection.
+  def handle_info({:DOWN, watch, :process, _pid, reason}, %{watch: watch} = service) do
     {:stop, {:connection_down, reason}, service}
+  end
+
+  # The one that the service has found by itself.
+  def handle_info({:dbus_up, watch, conn}, %{watch: watch, conn: conn} = service) do
+    {:noreply, service}
+  end
+
+  def handle_info({:dbus_up, watch, _conn}, %{watch: watch} = service) do
+    case service |> disconnect() |> connect() do
+      {:ok, service} -> {:noreply, service}
+      {:error, reason} -> {:stop, reason, disconnected(service)}
+    end
   end
 
   # They crashed too often, and each crash is in the log.
@@ -284,10 +305,12 @@ defmodule DBus.Service do
   end
 
   # Every signal of the connection comes here, with descriptors that are to be closed.
-  def handle_info({:dbus, _conn, _type, _serial, message}, service) do
+  def handle_info({:dbus, conn, _type, _serial, message}, service) do
     :ok = Reply.close(Message.dbus_message(message, :fds))
+    # What a connection that is lost has left says nothing of the name on the next one.
+    signal = if conn == service.conn, do: name_signal(message, service.opts[:name])
 
-    case {name_signal(message, service.opts[:name]), service.owner?} do
+    case {signal, service.owner?} do
       {"NameAcquired", false} -> acquired(service)
       {"NameLost", true} -> lost(service)
       # Not about the name, or what the reply of the request has said already.
@@ -298,6 +321,9 @@ defmodule DBus.Service do
   def handle_info(_msg, service), do: {:noreply, service}
 
   @impl GenServer
+  # It waits for a connection, and has nothing.
+  def terminate(_reason, %{conn: nil}), do: :ok
+
   # The name went with the connection, and nobody can be answered any more.
   def terminate({:connection_down, _reason}, service), do: stop_servers(service.servers)
 
@@ -308,6 +334,52 @@ defmodule DBus.Service do
 
     service.servers |> servers() |> Server.finish(@finish_timeout)
     stop_servers(service.servers)
+  end
+
+  # `nil` for a bus that is not waited for.
+  defp watch(bus) do
+    case DBus.watch(bus) do
+      {:ok, ref} -> ref
+      {:error, :no_reconnect} -> nil
+    end
+  end
+
+  # Without a connection, a service that waits is as it was, and `:dbus_up` comes later.
+  defp connect(service) do
+    case fetch_bus(service.bus) do
+      {:ok, conn, proxy} -> connect(service, conn, proxy)
+      {:error, reason} -> wait_or(reason, service)
+    end
+  end
+
+  defp connect(service, conn, proxy) do
+    monitor = Process.monitor(conn)
+
+    with {:ok, servers} <- start_servers(service.module.__dbus_objects__(), conn),
+         {:ok, owner?} <- request_name(conn, proxy, service.opts, servers) do
+      connection = %{conn: conn, monitor: monitor, proxy: proxy, servers: servers, owner?: owner?}
+      {:ok, Map.merge(service, connection)}
+    else
+      {:error, reason} ->
+        Process.demonitor(monitor, [:flush])
+        # The bus may be gone again, which is then why it failed.
+        if Process.alive?(conn), do: {:error, reason}, else: wait_or(reason, service)
+    end
+  end
+
+  defp wait_or(reason, %{watch: nil}), do: {:error, reason}
+  defp wait_or(_reason, service), do: {:ok, service}
+
+  defp disconnect(%{conn: nil} = service), do: service
+
+  defp disconnect(service) do
+    Process.demonitor(service.monitor, [:flush])
+    stop_servers(service.servers)
+    disconnected(service)
+  end
+
+  defp disconnected(service) do
+    Map.merge(service, %{conn: nil, monitor: nil, proxy: nil, servers: nil, owner?: false})
   end
 
   defp fetch_bus(bus) do
@@ -377,6 +449,9 @@ defmodule DBus.Service do
           do: flag
 
     Bus.request_name(proxy, opts[:name], flags)
+  catch
+    # The connection ends at the same time, and the proxy with it.
+    :exit, reason -> {:error, {:connection_down, reason}}
   end
 
   # `NameAcquired` or `NameLost` for this name, from the bus. Any program can send one

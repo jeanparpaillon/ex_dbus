@@ -14,8 +14,8 @@ beside this file: read `DBus.Interface`, `DBus.Server` and `DBus.Service` to ser
 - **The server**, `use DBus.Server`: the handlers and the state of **one** object, in a process. No path, no name.
 - **The service**, `use DBus.Service`: the bus name, and which server is at which path. No handler.
 - Start `{DBus, [:session]}`, or `:system`, then the service with `bus: :session`, in the supervision tree of the
-  application. The service stops with its connection, and its supervisor starts it again. A bus starts once in a
-  VM: a library gives a name, `{DBus, [:session, [name: MyLib]]}`, and uses `MyLib` wherever `:session` goes.
+  application. A bus starts once in a VM: a library gives a name, `{DBus, [:session, [name: MyLib]]}`, and uses
+  `MyLib` wherever `:session` goes. To outlive a bus that is restarted, add `reconnect: true` to the options.
 
 ## Contract and server
 
@@ -73,8 +73,8 @@ beside this file: read `DBus.Interface`, `DBus.Server` and `DBus.Service` to ser
   `{:dbus_signal, ref, "Greeted", ["Ada"]}`. Add no match rule, and do not use `DBus.Connection.subscribe/1`.
 - `DBus.RemoteObject.watch/2` does it for the properties: `{:dbus_properties, ref, %{"Greeting" => "Hey"}, names}`,
   with the `names` of those to read again. **Watch first, then read** with `DBus.RemoteObject.get_all/2`.
-- Both end with the connection, and `{:DOWN, ref, :process, pid, reason}` says so. Subscribe in `init/1`, and stop
-  on it: the supervisor starts the process again.
+- Both end with the connection, with `{:DOWN, ref, :process, pid, reason}`. Subscribe in `init/1`, and stop on it. With
+  `reconnect: true`, go on: call `DBus.watch/1` in `init/1`, and subscribe at each `{:dbus_up, ref, conn}` it sends.
 
 ```elixir
 hello = DBus.RemoteObject.new(:session, "org.example.Hello", "/org/example/Hello")

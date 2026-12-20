@@ -181,9 +181,8 @@ defmodule DBus.BusCase do
   """
   # The address is resolved here and not by `DBus`, which has one connection per
   # address. `:dbus_bus` says `Hello`, without which the bus routes nothing.
-  def start_client(name \\ :client) do
-    {:ok, addresses} =
-      "DBUS_SESSION_BUS_ADDRESS" |> System.fetch_env!() |> :dbus_address.parse()
+  def start_client(name \\ :client, address \\ System.fetch_env!("DBUS_SESSION_BUS_ADDRESS")) do
+    {:ok, addresses} = :dbus_address.parse(address)
 
     conn = start_supervised!({DBus.Connection, [addresses]}, id: {name, :conn})
 

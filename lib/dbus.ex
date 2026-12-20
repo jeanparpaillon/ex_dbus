@@ -21,6 +21,21 @@ defmodule DBus do
   When the connection is lost, all are started again, under new pids. Names,
   exports and match rules go with the connection.
 
+  ## When the bus goes away
+
+  The connection is made again at once. A bus that is not back by then, as one that takes a
+  second to be restarted, stops `DBus`, and then the supervisor above it. With the option
+  `:reconnect`, `DBus` waits for the bus instead, however long it is away:
+
+      children = [
+        {DBus, [:system, [reconnect: true]]},
+        {Hello.Service, bus: :system}
+      ]
+
+  A `DBus.Service` then waits too, and serves its objects under its name again on the next
+  connection. A process that calls a service gets `{:error, {:connection_down, :noproc}}`
+  meanwhile. One that subscribed to signals is told of the next connection by `watch/1`.
+
   ## Several applications in one VM
 
   An address is started once in a VM: the second start is
@@ -70,7 +85,7 @@ defmodule DBus do
   """
   @type instance() :: address() | atom()
 
-  @type opt() :: {:name, atom()} | {:auth_ctx, map()}
+  @type opt() :: {:name, atom()} | {:reconnect, boolean()} | {:auth_ctx, map()}
 
   @doc """
   The specification that starts a bus under a supervisor.
@@ -109,6 +124,10 @@ defmodule DBus do
       do `DBus.Service` and `DBus.RemoteObject`. Two names are two connections, to the same
       bus or not. `:session` and `:system` are addresses, and as a name are
       `{:error, {:bad_name, name}}`. `nil` is for no name;
+    * `:reconnect` - `true` to wait for a bus that goes away, until it is back. It is asked
+      again after 100 ms, then after twice as long each time, up to 10 seconds. `false` by
+      default. The first connection is not waited for: without a bus, this function fails with
+      the option too;
     * `:auth_ctx` - that of `:dbus_connection.start_link/2`.
 
   One connection can be started per name, and one per address without a name: a second one
@@ -149,7 +168,9 @@ defmodule DBus do
 
     Enum.reduce_while([DBus.Tree, DBus.Signals], :ok, fn module, :ok ->
       case start_child(bus, module, conn) do
-        {:ok, _pid} -> {:cont, :ok}
+        {:ok, pid} when is_pid(pid) -> {:cont, :ok}
+        # It is not started without a connection, which has just ended.
+        {:ok, :undefined} -> {:halt, {:error, module, :no_connection}}
         {:error, reason} -> {:halt, {:error, module, reason}}
       end
     end)
@@ -185,6 +206,33 @@ defmodule DBus do
   """
   @spec get_proxy(instance()) :: pid() | nil
   def get_proxy(instance), do: instance |> :dbus.get_proxy() |> pid_or_nil()
+
+  @doc """
+  Have the calling process told of each connection to a bus that was started with
+  `reconnect: true`. The argument is that of `get_conn/1`.
+
+  The process receives `{:dbus_up, ref, conn}` when there is a connection: at once if there is
+  one now, and then each time that it was lost and is made again. What went with the one before
+  is for the process to make again, such as its subscriptions:
+
+      def init(hello) do
+        {:ok, up} = DBus.watch(:session)
+        {:ok, %{hello: hello, up: up, greeted: nil}}
+      end
+
+      def handle_info({:dbus_up, up, _conn}, %{up: up} = state) do
+        {:ok, greeted} = DBus.RemoteObject.subscribe(state.hello, Hello.Interface, "Greeted")
+        {:noreply, %{state | greeted: greeted}}
+      end
+
+  It then goes on when its subscriptions end. A `DBus.Service` does this by itself.
+
+  `ref` is a monitor: `{:DOWN, ref, :process, pid, reason}` says that no other message will come,
+  as after `stop/1`. The result is `{:error, :no_reconnect}` for a bus that was started without
+  the option, or is not started.
+  """
+  @spec watch(instance()) :: {:ok, reference()} | {:error, :no_reconnect}
+  defdelegate watch(instance), to: :dbus
 
   @doc """
   Close the connection to a bus. The argument is that of `get_conn/1`.

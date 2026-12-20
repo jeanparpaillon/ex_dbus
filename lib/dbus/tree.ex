@@ -9,7 +9,8 @@ defmodule DBus.Tree do
   # process exports.
   #
   # It does not watch the connection: it is started after it under a `:rest_for_one`
-  # supervisor, which stops it and starts it again with the connection.
+  # supervisor, which stops it and starts it again with the connection. While the bus is away, with
+  # the option `:reconnect`, that supervisor starts it without one, and is told `:ignore`.
 
   use GenServer
 
@@ -37,6 +38,9 @@ defmodule DBus.Tree do
       :ok -> {:ok, nil}
       {:error, reason} -> {:stop, reason}
     end
+  catch
+    # There is no connection, or it has just ended. The supervisor is to go on.
+    :exit, _reason -> :ignore
   end
 
   @impl GenServer

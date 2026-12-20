@@ -10,7 +10,7 @@ defmodule DBus.Signals do
   # As `DBus.Tree`, it does not watch the connection: it is started after it under a
   # `:rest_for_one` supervisor, which stops it and starts it again with the connection. The rules
   # went with the connection, and the subscribers are told by the monitor that each has on this
-  # process.
+  # process. As it too, it is not started while there is no connection.
 
   use GenServer
 
@@ -126,7 +126,7 @@ defmodule DBus.Signals do
   @impl GenServer
   def init(conn) do
     case Process.whereis(conn) do
-      nil -> {:stop, {:connection_down, :noproc}}
+      nil -> :ignore
       pid -> {:ok, %__MODULE__{conn: pid, bus: RemoteObject.bus(pid)}}
     end
   end

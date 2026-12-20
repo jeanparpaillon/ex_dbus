@@ -385,7 +385,8 @@ object behind it. It is the order of GDBus, zbus and QtDBus
   the new connection, and does §3.7 again. `DBus.get_conn/1` asks the
   supervisor that is restarting the connection, so it answers when the
   restart is over. If there is no bus to come back to, the service fails to
-  start, as it does the first time.
+  start, as it does the first time. With `reconnect: true`, the service waits
+  for the bus instead ([names](names.md), §3.6).
 - **The connection is lost twice in 5 seconds**: the supervisor of `DBus`,
   which is erlang-dbus's, allows one restart in that time, and exits. The
   supervisor of the application then starts both `DBus` and the service

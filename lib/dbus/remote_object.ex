@@ -321,7 +321,9 @@ defmodule DBus.RemoteObject do
   **The subscription ends with the connection.** The process receives
   `{:DOWN, ref, :process, pid, reason}`, with the same `ref`. It subscribes again, and reads again
   what it keeps of the service: signals may have been lost. A `GenServer` that subscribes in
-  `init/1` can stop, for its supervisor to start it again.
+  `init/1` can stop, for its supervisor to start it again. If the bus was started with
+  `reconnect: true`, it goes on instead, and subscribes each time that `DBus.watch/1` tells it of
+  a connection.
 
   ## Errors
 

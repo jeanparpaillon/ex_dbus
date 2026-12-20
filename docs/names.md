@@ -39,7 +39,7 @@ Out of scope, each with its owner:
 |---|---|
 | Bus activation (`.service` files), the policy files of the system bus | not planned |
 | Following the names of other programs (`NameOwnerChanged`) | [#8](https://github.com/jeanparpaillon/ex_dbus/issues/8) and [#9](https://github.com/jeanparpaillon/ex_dbus/issues/9), built since ([receiving signals](receiving-signals.md)) |
-| A bus that takes time to come back (§3.6) | [erlang-dbus#105](https://github.com/jeanparpaillon/erlang-dbus/issues/105) |
+| A bus that takes time to come back (§3.6) | [erlang-dbus#105](https://github.com/jeanparpaillon/erlang-dbus/issues/105) and [#54](https://github.com/jeanparpaillon/ex_dbus/issues/54), built since |
 
 ## 2. What is there
 
@@ -192,8 +192,21 @@ A service that is killed releases nothing, as `terminate/2` does not run. The co
 the name, and the service finds it when it is started again, as today.
 
 A lost connection is as [method calls](method-calls.md), §3.8, has it: the service is started
-again at once, and a bus that takes time to come back stops the supervisors. Trying again later
-would be for the connection to do, and so for erlang-dbus.
+again at once, and a bus that takes time to come back stops the supervisors.
+
+With `reconnect: true`, erlang-dbus makes the connection again when the bus is back, and the
+service waits for it ([#54](https://github.com/jeanparpaillon/ex_dbus/issues/54)):
+
+- **The process of the service stays**, so that its supervisor counts nothing. It stops its
+  servers, whose exports went with the connection, and does all of its start again when
+  `DBus.watch/1` tells it of the next one. Not taken: something above the service that starts it
+  with each connection. It would be one more process to put in the tree of the application, for a
+  service that does nothing else meanwhile.
+- **A name that is taken by then is as at a start**: the service stops, or waits with `:wait`.
+- **`DBus.Tree` and `DBus.Signals` are not started without a connection**: they answer `:ignore`.
+- **A subscription ends with the connection, as without the option**
+  ([receiving signals](receiving-signals.md), §3.5), and `DBus.watch/1` tells the subscriber when
+  to ask for it again.
 
 ### 3.7 Limit
 
@@ -290,7 +303,7 @@ The questions this plan left open, as answered on 2026-12-19.
    if it says so (§3.2). Not taken: keeping `restart: :permanent`, with which the supervisor of
    the application stops after 3 attempts.
 3. **A bus that takes time to come back is not waited for here** (§3.6). It is for the connection
-   to try again: [erlang-dbus#105](https://github.com/jeanparpaillon/erlang-dbus/issues/105). [Method calls](method-calls.md), §8, left this to #6.
+   to try again: [erlang-dbus#105](https://github.com/jeanparpaillon/erlang-dbus/issues/105), built since. [Method calls](method-calls.md), §8, left this to #6.
 
 ## 9. Tasks
 

@@ -202,6 +202,10 @@ end
 It is what names, objects and match rules do already: all go with the connection, and who needs them
 asks again.
 
+When the bus was started with `reconnect: true`, being started again at once does not help: there may
+be no connection yet. The subscriber then goes on, and subscribes and reads each time that
+`DBus.watch/1` sends it `{:dbus_up, ref, conn}`.
+
 ### 3.6 Limits
 
 - A system bus allows 512 rules for one connection by default, and a session bus 50,000. A remote

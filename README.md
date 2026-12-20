@@ -351,6 +351,22 @@ children = [
 
 It has a connection to itself, and shares neither names, objects nor signals with the others.
 
+### When the bus goes away
+
+A connection that is lost is made again at once. If the bus is not back by then, `DBus` stops,
+and the supervisor of the application may stop with it. With `reconnect: true`, `DBus` waits for
+the bus, however long it is away:
+
+```elixir
+children = [
+  {DBus, [:system, [reconnect: true]]},
+  {Hello.Service, bus: :system}
+]
+```
+
+The service waits too. It serves its objects under its name again on the next connection, with a
+new state, and no supervisor sees a restart. The bus has to be there when the application starts.
+
 ### Testing a server
 
 `DBus.Server.Testing.call/5` runs a handler with a given state, and needs no bus.
@@ -467,7 +483,9 @@ end
 
 - **It watches, then reads.** The other way round, a change between the two would be lost.
 - **`:DOWN` says that the connection is lost**, and the subscriptions with it. This process stops,
-  and its supervisor starts it again: it subscribes and reads anew, on the next connection.
+  and its supervisor starts it again: it subscribes and reads anew, on the next connection. If
+  the bus was started with `reconnect: true`, let it go on instead, and subscribe and read when
+  `DBus.watch/1` tells it of a connection.
 - `invalidated` has the names of the properties that changed without their value. The service
   decides so in its contract, with `emits_changed: :invalidates`.
 - Subscribing works before the service is there. Reading does not, and this process then does not
