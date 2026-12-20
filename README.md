@@ -521,6 +521,9 @@ The contract does not say what a variant (`v`) holds. A bare string there is sen
 **The type of anything else is for the caller to state**: the urgency of a notification is a
 byte, and a bare `1` would be sent as a `uint16`. A list or a map without its type is refused.
 
+Bytes (`ay`) are received as a binary, and sent from a binary or a list. So in a variant that is
+received, bytes look like a string.
+
 ```elixir
 require DBus.Message
 

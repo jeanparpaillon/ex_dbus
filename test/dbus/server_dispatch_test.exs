@@ -686,6 +686,13 @@ defmodule DBus.ServerDispatchTest do
     assert Enum.to_list(options) == [{"k", 3}]
   end
 
+  test "bytes are given to a handler as a binary, sent as one or as a list" do
+    for bytes <- [<<1, 2>>, [1, 2]] do
+      assert Testing.call(Panel.Server, %{}, "Paint", [bytes, 1.0]) == {:reply, [<<1, 2>>], %{}}
+      assert Testing.set(Panel.Server, %{}, "Key", bytes) == {:ok, %{"Key" => <<1, 2>>}}
+    end
+  end
+
   test "the reply has the types of the contract, and answers the call" do
     message = received("Several", signature: "sa{sv}", args: ["a", %{}])
     {{:method, _args, []}, call, []} = Dispatch.resolve(Mirror, nil, message)

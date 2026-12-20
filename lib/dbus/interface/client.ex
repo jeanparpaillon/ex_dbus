@@ -204,6 +204,7 @@ defmodule DBus.Interface.Client do
   defp type(:unix_fd, _direction), do: quote(do: :dbus_fd.fd())
   defp type(:variant, _direction), do: quote(do: term())
   defp type({:array, :byte}, :in), do: quote(do: binary() | [byte()])
+  defp type({:array, :byte}, :out), do: quote(do: binary())
   defp type({:array, type}, direction), do: [type(type, direction)]
 
   defp type({:struct, types}, direction) do

@@ -125,6 +125,15 @@ defmodule DBus.RemoteObject do
   A list or a map without its type is refused, with `{:error, {:marshal, reason}}`. Bytes are a
   binary too, and need their type, `{:array, :byte}`. Without it they are sent as a string, or
   refused when they are not a valid one.
+
+  ## Bytes
+
+  An `ay` that a call returns is a binary, `<<1, 2>>` and not `[1, 2]`. One that is given may be
+  either. In a variant that is received, nothing tells the bytes from a string: both are a
+  binary.
+
+  It is a part of the message that it came in, which stays in memory for as long as it does.
+  `:binary.copy/1` makes one of its own, to keep a few bytes of a large message.
   """
   alias DBus.{Connection, Descriptors, Interface, Message, RPC, Signals}
   alias DBus.Interface.{Method, Property}

@@ -44,6 +44,9 @@ defmodule DBus.Server do
   types. Values that do not fit it are logged, and the caller gets
   `org.freedesktop.DBus.Error.Failed`.
 
+  The value of an `ay` is a binary, `<<1, 2>>` and not `[1, 2]`, whatever the caller sent it
+  from. A handler returns either.
+
   A call may ask for no reply. Its handler runs all the same, and its result is
   not sent.
 

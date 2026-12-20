@@ -255,7 +255,7 @@ defmodule DBus.RemoteObjectTest do
       panel = RemoteObject.new(client.conn, hello.destination, "/panel")
 
       assert Panel.Client.layout(panel) == {3, -1, ["label"]}
-      assert Panel.Client.paint(panel) == {[1, 2], [1, 2]}
+      assert Panel.Client.paint(panel) == {<<1, 2>>, <<1, 2>>}
       assert Panel.Client.brighten(panel) == {:ok, 1.0}
       assert Panel.Client.reset(panel) == :ok
       assert Panel.Interface.level(panel) == {:ok, 0.5}

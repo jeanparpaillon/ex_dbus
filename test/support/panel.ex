@@ -72,7 +72,7 @@ defmodule Panel.Client do
     {revision, id, Map.keys(properties)}
   end
 
-  @spec paint(RemoteObject.t()) :: {[byte()], [byte()]}
+  @spec paint(RemoteObject.t()) :: {binary(), binary()}
   def paint(panel) do
     {:ok, from_binary} = Panel.Interface.paint(panel, <<1, 2>>, 1)
     {:ok, from_list} = Panel.Interface.paint(panel, [1, 2], 1.5)

@@ -373,7 +373,7 @@ defmodule DBus.InterfaceTest do
             {Panel.Interface, {:reset, 1}, "reset(DBus.RemoteObject.t()) :: :ok | #{error}"},
             {Panel.Interface, {:paint, 3},
              "paint(DBus.RemoteObject.t(), binary() | [byte()], number() | #{no_number}) :: " <>
-               "{:ok, [byte()]} | #{error}"},
+               "{:ok, binary()} | #{error}"},
             {Panel.Interface, {:get_layout, 3},
              "get_layout(DBus.RemoteObject.t(), integer(), [String.t()]) :: " <>
                "{:ok, {non_neg_integer(), {integer(), %{optional(String.t()) => term()}}}} | " <>

@@ -25,7 +25,7 @@ beside this file: read `DBus.Interface`, `DBus.Server` and `DBus.Service` to ser
   `{:reply, ["Hi Ada"], state}`. It is `{:reply, [], state}` for none. Never return a type: the contract has it.
 - `c:DBus.Server.handle_get/3` returns a bare value, `{:reply, value, state}`, and `c:DBus.Server.handle_set/4`
   returns `{:ok, state}`. Each is required if a property can be read, or written.
-- Names of members are strings: `"SayHello"`. Strings are binaries, dictionaries are maps, structures are tuples.
+- Members are strings: `"SayHello"`. Strings and received bytes are binaries, dictionaries maps, structures tuples.
 - **Do not write what is answered for you.** A handler only sees a call that fits the contract. Unknown methods,
   wrong types, `Introspectable`, `Properties` and `Peer` never reach it: no clause, and no contract, for them.
 - Refuse a call with `{:error, "org.example.Hello.Error.NoName", "text", state}`, or
