@@ -22,12 +22,13 @@ defmodule DBus.RemoteObject do
   for it. Nothing is sent before the first call, and nothing says that the object is
   there.
 
-    * `bus` - the bus, as `DBus.start_link/2` was given it, or the pid of a connection;
+    * `bus` - the address or the name that `DBus.start_link/2` was given, or the pid of a
+      connection;
     * `destination` - the name of the service, well-known or unique;
     * `path` - the path of the object;
     * `timeout` - how long a call waits for its reply, in milliseconds, or `:infinity`.
 
-  With an address for `bus`, the connection is looked up at each call: the struct can be
+  With an address or a name for `bus`, the connection is looked up at each call: the struct can be
   kept, and works again once a connection that was lost is back. It names no interface,
   since an object has several.
 
@@ -141,7 +142,7 @@ defmodule DBus.RemoteObject do
   defstruct [:bus, :destination, :path, timeout: @default_timeout]
 
   @type t() :: %__MODULE__{
-          bus: DBus.address() | pid(),
+          bus: DBus.instance() | pid(),
           destination: String.t(),
           path: String.t(),
           timeout: timeout()
@@ -177,12 +178,12 @@ defmodule DBus.RemoteObject do
   @doc """
   The object at `path`, of the service that has the name `destination`.
 
-  `bus` is what `DBus.start_link/2` was given, such as `:session`, or the pid of a
-  connection.
+  `bus` is the address that `DBus.start_link/2` was given, such as `:session`, or the name
+  if it was given one, or the pid of a connection.
 
   The option is `:timeout`, 5000 milliseconds by default.
   """
-  @spec new(DBus.address() | pid(), destination :: String.t(), path :: String.t(), [
+  @spec new(DBus.instance() | pid(), destination :: String.t(), path :: String.t(), [
           {:timeout, timeout()}
         ]) :: t()
   def new(bus, destination, path, opts \\ []) do
@@ -196,7 +197,7 @@ defmodule DBus.RemoteObject do
       iex> DBus.Interfaces.Bus.name_has_owner(DBus.RemoteObject.bus(:session), "org.example.Hello")
       {:ok, true}
   """
-  @spec bus(DBus.address() | pid()) :: t()
+  @spec bus(DBus.instance() | pid()) :: t()
   def bus(bus), do: new(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus")
 
   @doc """
@@ -471,7 +472,7 @@ defmodule DBus.RemoteObject do
 
   @spec connection(t()) :: Connection.connection() | nil
   defp connection(%{bus: conn}) when is_pid(conn), do: conn
-  defp connection(%{bus: address}), do: DBus.get_conn(address)
+  defp connection(%{bus: instance}), do: DBus.get_conn(instance)
 
   defp message(object, interface, method, args) do
     {args, fds} = Descriptors.take(method.in_types, args)

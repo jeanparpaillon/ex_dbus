@@ -336,6 +336,21 @@ of the connection, which the application gives them:
 DBus.Bus.unique_name(DBus.get_proxy(:session))
 ```
 
+### Several applications in one VM
+
+A bus is started once in a VM. A library, or an application of a release that has others, does
+not know whether another one uses the same bus: it gives a name, which then goes wherever the
+address does.
+
+```elixir
+children = [
+  {DBus, [:session, [name: MyApp]]},
+  {Hello.Service, bus: MyApp}
+]
+```
+
+It has a connection to itself, and shares neither names, objects nor signals with the others.
+
 ### Testing a server
 
 `DBus.Server.Testing.call/5` runs a handler with a given state, and needs no bus.

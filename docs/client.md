@@ -69,7 +69,7 @@ The rule for the names of the functions (§3.2) was tried on what runs on one Ub
 
 | Field | Is |
 |---|---|
-| `bus` | what `DBus.start_link/2` was given (`:session`), or the pid of a connection |
+| `bus` | the address (`:session`) or the name that `DBus.start_link/2` was given, or the pid of a connection |
 | `destination` | the name of the service, well-known or unique |
 | `path` | the path of the object |
 | `timeout` | how long a call waits, in milliseconds or `:infinity`: 5000 by default, as `DBus.RPC` |

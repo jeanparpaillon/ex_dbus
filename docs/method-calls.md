@@ -95,7 +95,7 @@ answers on the paths above the objects ([introspection](introspection.md), §3.5
 
 | ex_dbus | Wraps | Change |
 |---|---|---|
-| `DBus` | `:dbus` | `start_link/1,2`, `get_conn/1`, `get_proxy/1` and `stop/1` delegate; `start_link/1,2` then adds `DBus.Tree`. `child_spec/1` stays, so `{DBus, [:session]}` does. `get_conn/1` and `get_proxy/1` return a pid or `nil` |
+| `DBus` | `:dbus` | `start_link/1,2`, `get_conn/1`, `get_proxy/1` and `stop/1` delegate; `start_link/1,2` then adds `DBus.Tree`. `child_spec/1` stays, so `{DBus, [:session]}` does. With the option `name:`, the name replaces the address everywhere, and several applications of one VM use the same bus, each on its own connection (#52). `get_conn/1` and `get_proxy/1` return a pid or `nil` |
 | `DBus.Connection` | `:dbus_connection` | gains `export/2,3`, `unexport/2` and `reply/3`. Moves from `lib/connection.ex` to `lib/dbus/connection.ex` |
 | `DBus.Bus` | `:dbus_bus` | `request_name/2,3`, `add_match/2` and `remove_match/2`, on the pid `DBus.get_proxy/1` returns. It is not a proxy module |
 | `DBus.Proxy`, `DBus.RPC` | `:dbus_proxy`, `:dbus_rpc` | none |
@@ -340,7 +340,7 @@ optional, may be given at start, may be waited for, and is released when the ser
 stops. A service whose connection ends stops with `{:connection_down, reason}`.
 
 `use DBus.Service` defines `start_link/1` and `child_spec/1`. The only
-option at start is `bus:`, an address as `DBus.start_link/1` takes it. Two
+option at start is `bus:`, the address or the name that `DBus.start_link/2` was given. Two
 `object` lines with the same path do not compile. The argument of a server is
 evaluated each time the service starts, and not when it is compiled.
 

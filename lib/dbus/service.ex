@@ -15,7 +15,7 @@ defmodule DBus.Service do
         {Hello.Service, bus: :session}
       ]
 
-  `bus:` is the address that `DBus` was started with.
+  `bus:` is the address that `DBus` was started with, or its name if it was given one.
 
   Each `object/3` is a `DBus.Server`, in a process of its own, to which the
   connection delivers the calls to its path. The service supervises them and owns
@@ -70,8 +70,8 @@ defmodule DBus.Service do
 
   When one step fails, nothing is left of the others, and the reason says which:
 
-    * `{:no_bus, bus}` - `DBus` is not started for this address, or has no
-      connection at the moment;
+    * `{:no_bus, bus}` - `DBus` is not started under this address or this name, or
+      has no connection at the moment;
     * `{:object, path, reason}` - a server did not start;
     * `{:name_taken, name}` - another connection owns the name, and the service does
       not wait for it;
@@ -116,12 +116,12 @@ defmodule DBus.Service do
   require Message
 
   @typedoc """
-  `:bus` is an address, as `DBus.start_link/1` takes it. It is required.
+  `:bus` is the address or the name that `DBus.start_link/2` was given. It is required.
 
   The others are those of `use DBus.Service`, in place of what was given there.
   """
   @type option() ::
-          {:bus, DBus.address()}
+          {:bus, DBus.instance()}
           | {:name, String.t() | nil}
           | {:when_taken, :stop | :wait}
           | {:allow_replacement, boolean()}

@@ -1,8 +1,7 @@
 # Rules for using ex_dbus
 
-`ex_dbus` exposes an Elixir application on D-Bus, and calls the services of others. These rules are for the
-version that they come with. The documentation is in the `lib/` beside this file: read that of
-`DBus.Interface`, `DBus.Server` and `DBus.Service` before you write one, and of `DBus.RemoteObject` to call.
+`ex_dbus` exposes an Elixir application on D-Bus, and calls other services. The documentation is in the `lib/`
+beside this file: read `DBus.Interface`, `DBus.Server` and `DBus.Service` to serve, `DBus.RemoteObject` to call.
 
 - **This is not `ex_dbus` 0.1.** `ExDBus.Service`, its `schema:` and its `router:` are gone, with every `ExDBus`
   module, `DBus.Schema` and `DBus.Router`. Do not write from memory.
@@ -14,8 +13,9 @@ version that they come with. The documentation is in the `lib/` beside this file
   path, and no code.
 - **The server**, `use DBus.Server`: the handlers and the state of **one** object, in a process. No path, no name.
 - **The service**, `use DBus.Service`: the bus name, and which server is at which path. No handler.
-- Start `{DBus, [:session]}`, or `:system`, once for each bus, then the service with `bus: :session`, in the
-  supervision tree of the application. The service stops with its connection, and its supervisor starts it again.
+- Start `{DBus, [:session]}`, or `:system`, then the service with `bus: :session`, in the supervision tree of the
+  application. The service stops with its connection, and its supervisor starts it again. A bus starts once in a
+  VM: a library gives a name, `{DBus, [:session, [name: MyLib]]}`, and uses `MyLib` wherever `:session` goes.
 
 ## Contract and server
 

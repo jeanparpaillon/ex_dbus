@@ -48,7 +48,7 @@ link: the file is read from another project.
 |---|---|
 | Version | `DBus.Schema`, `DBus.Router` and the `ExDBus` modules are the previous API. Nothing of it works here |
 | The layers | The contract has no path and no handler, the server has no name and no path, the service has no handler. One process for each object |
-| Starting | `{DBus, [:session]}`, then the service with `bus: :session`, in the tree of the application |
+| Starting | `{DBus, [:session]}`, then the service with `bus: :session`, in the tree of the application. With a name, for a library: a bus starts once in a VM |
 | Formatting | `import_deps: [:ex_dbus]` in `.formatter.exs` |
 | Handlers | Arguments and replies are lists, `["Hi Ada"]` and not `"Hi Ada"`. A handler never states a type |
 | What is answered already | `Introspectable`, `Properties` and `Peer`, and the calls that do not fit the contract. Never declare those interfaces, nor write a clause for an unknown method |
