@@ -354,8 +354,7 @@ defmodule DBus.IntrospectTest do
   # A call as a connection delivers it.
   defp received(member) do
     message = Message.method_call(@path, member, interface: @introspectable)
-    binary = :dbus_marshaller.marshal_message(:dbus_message.set_serial(1, message))
-    {:ok, [message], ""} = :dbus_marshaller.unmarshal_data(binary)
-    message
+    {:ok, received} = :dbus_message.as_received(message, 1)
+    received
   end
 end

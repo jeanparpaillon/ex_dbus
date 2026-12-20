@@ -16,14 +16,12 @@ defmodule DBus.DescriptorsTest do
     types = Message.parse_signature!(signature)
     {values, fds} = Descriptors.take(types, values)
 
-    binary =
+    {:ok, message} =
       "/a"
       |> Message.method_call("M", signature: types, args: values)
       |> Message.dbus_message(fds: fds)
-      |> then(&:dbus_message.set_serial(1, &1))
-      |> :dbus_marshaller.marshal_message()
+      |> :dbus_message.as_received(1)
 
-    {:ok, [message], "", []} = :dbus_marshaller.unmarshal_data(binary, fds)
     {Message.args(message), fds}
   end
 

@@ -119,7 +119,7 @@ would have built.
 | `args/1` | `:dbus_message.get_args/1` (erlang-dbus task 7.7): always a list |
 | `path/1`, `interface/1`, `member/1`, `sender/1`, `destination/1`, `error_name/1`, `reply_serial/1`, `signature/1` | `:dbus_message.find_field/2`, and `nil` for a field that is not there (`""` for `signature/1`) |
 | `no_reply_expected?/1` | `:dbus_method_call.no_reply_expected/1` |
-| `parse_signature!/1` | `:dbus_marshaller.unmarshal_signature/1`, raising |
+| `parse_signature!/1` | `:dbus_message.parse_signature/1`, raising |
 
 - **A signature is written as D-Bus writes it**, `"a{sv}"`, in this module
   and in a contract. It is parsed with `parse_signature!/1`, which a contract

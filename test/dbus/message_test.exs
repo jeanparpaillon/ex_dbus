@@ -216,8 +216,7 @@ defmodule DBus.MessageTest do
   # A message as the process it is delivered to gets it: the fields of a built
   # one are held in another form.
   defp received(message, serial \\ 1) do
-    binary = :dbus_marshaller.marshal_message(:dbus_message.set_serial(serial, message))
-    {:ok, [received], ""} = :dbus_marshaller.unmarshal_data(binary)
+    {:ok, received} = :dbus_message.as_received(message, serial)
     received
   end
 

@@ -346,11 +346,11 @@ defmodule DBus.Message do
   def parse_signature!(types) when is_list(types), do: types
 
   def parse_signature!(signature) when is_binary(signature) do
-    case :dbus_marshaller.unmarshal_signature(signature) do
+    case :dbus_message.parse_signature(signature) do
       {:ok, types} ->
         types
 
-      :more ->
+      {:error, {:bad_signature, :truncated}} ->
         raise ArgumentError, "invalid D-Bus signature #{inspect(signature)}: it is cut short"
 
       {:error, reason} ->

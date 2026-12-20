@@ -247,18 +247,14 @@ defmodule DBus.Server.Testing do
   # Over the wire and back, so that the handler gets what it would from a
   # connection: a variant, for one, is then its bare value.
   defp deliver(message, member) do
-    binary = :dbus_marshaller.marshal_message(:dbus_message.set_serial(1, message))
-    fds = Message.dbus_message(message, :fds)
-    {:ok, [delivered], "", []} = :dbus_marshaller.unmarshal_data(binary, fds)
-    delivered
-  rescue
-    ErlangError ->
-      reraise ArgumentError,
-              [
-                message:
-                  "the arguments #{inspect(Message.args(message))} of #{member} do not fit " <>
-                    "the signature #{inspect(Message.signature(message))}"
-              ],
-              __STACKTRACE__
+    case :dbus_message.as_received(message, 1) do
+      {:ok, delivered} ->
+        delivered
+
+      {:error, {:marshal, _reason}} ->
+        raise ArgumentError,
+              "the arguments #{inspect(Message.args(message))} of #{member} do not fit " <>
+                "the signature #{inspect(Message.signature(message))}"
+    end
   end
 end

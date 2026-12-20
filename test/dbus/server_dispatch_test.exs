@@ -1107,14 +1107,12 @@ defmodule DBus.ServerDispatchTest do
   defp received(member, opts) do
     {fds, opts} = Keyword.pop(opts, :fds, [])
 
-    binary =
+    {:ok, received} =
       "/org/example/exdbus"
       |> Message.method_call(member, opts)
       |> Message.dbus_message(fds: fds)
-      |> then(&:dbus_message.set_serial(7, &1))
-      |> :dbus_marshaller.marshal_message()
+      |> :dbus_message.as_received(7)
 
-    {:ok, [received], "", []} = :dbus_marshaller.unmarshal_data(binary, fds)
     received
   end
 end

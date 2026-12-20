@@ -104,7 +104,8 @@ defmodule DBus.Server.Emitter do
   end
 
   defp deliver(:testing, message, interface) do
-    with {:ok, delivered} <- over_the_wire(message) do
+    # What `Connection.send/2` refuses is refused here, with the same reason.
+    with {:ok, delivered} <- :dbus_message.as_received(message, 1) do
       signal = {:dbus_signal, interface, Message.member(delivered), Message.args(delivered)}
 
       case Message.destination(delivered) do
@@ -121,15 +122,6 @@ defmodule DBus.Server.Emitter do
     with {:ok, _serial} <- Connection.send(conn, message), do: :ok
   catch
     :exit, reason -> {:error, reason}
-  end
-
-  # What `Connection.send/2` refuses is refused here, with the same reason.
-  defp over_the_wire(message) do
-    binary = :dbus_marshaller.marshal_message(:dbus_message.set_serial(1, message))
-    {:ok, [delivered], ""} = :dbus_marshaller.unmarshal_data(binary)
-    {:ok, delivered}
-  catch
-    :error, reason -> {:error, {:marshal, reason}}
   end
 
   # The bus closes the connection that names another one wrongly. `nil` is refused too:
