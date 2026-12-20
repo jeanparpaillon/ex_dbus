@@ -6,10 +6,10 @@ defmodule DBus.Connection do
 
   What the peer sends is delivered as `{:dbus, conn, type, serial, message}`:
 
-    * a reply, to the process that sent the call;
+    * a reply, to the process that sent the call, which need not subscribe;
     * a method call, to the process that exported its path (`export/3`), and to
       no other;
-    * anything else, signals first, to every process that called `subscribe/1`.
+    * a signal, to every process that called `subscribe/1`.
 
   It is `:dbus_connection`, of erlang-dbus, for Elixir.
   """
@@ -38,8 +38,7 @@ defmodule DBus.Connection do
   defdelegate get_guid(conn), to: :dbus_connection
 
   @doc """
-  Have the calling process receive the signals, and the replies nobody waits
-  for.
+  Have the calling process receive the signals.
 
   They are those of every match rule of the connection, whoever added it, and the
   process closes the file descriptors that come with them. For the signals of one
