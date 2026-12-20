@@ -179,6 +179,40 @@ defmodule DBus.RemoteObjectTest do
     def handle_set(name, value, _call, state), do: {:ok, Map.put(state, name, value)}
   end
 
+  defmodule Gauge.Interface do
+    use DBus.Interface, name: "org.example.exdbus.Gauge"
+
+    property "Level", "d", :readwrite
+
+    method "Echo" do
+      arg "given", "d", :in
+      arg "returned", "d", :out
+    end
+  end
+
+  # It tells the test what its handlers are given.
+  defmodule Gauge do
+    use DBus.Server, interfaces: [Gauge.Interface]
+
+    @impl true
+    def init(test), do: {:ok, %{test: test, level: 0.0}}
+
+    @impl true
+    def handle_method("Echo", [value], _call, state) do
+      send(state.test, {:given, "Echo", value})
+      {:reply, [value], state}
+    end
+
+    @impl true
+    def handle_get("Level", _call, state), do: {:reply, state.level, state}
+
+    @impl true
+    def handle_set("Level", value, _call, state) do
+      send(state.test, {:given, "Level", value})
+      {:ok, %{state | level: value}}
+    end
+  end
+
   # The service is the connection under test, by its unique name, and the caller is
   # another program, unless a test says otherwise.
   setup %{client: client} do
@@ -432,6 +466,51 @@ defmodule DBus.RemoteObjectTest do
 
   # The next call is answered, so the connection was not closed, and is the first that
   # the server sees.
+  # One that is not decoded ends the connection of who receives it, so the call that follows
+  # each of them is the point too.
+  describe "a double that is no number" do
+    setup %{hello: hello} do
+      start_server("/gauge", Gauge, self())
+      {:ok, gauge: %{hello | path: "/gauge"}}
+    end
+
+    test "goes both ways, in a method and in a property", %{gauge: gauge} do
+      conns = {gauge.bus, DBus.get_conn(:session)}
+
+      for value <- [:nan, :infinity, :neg_infinity] do
+        assert Gauge.Interface.echo(gauge, value) == {:ok, value}
+        assert_receive {:given, "Echo", ^value}, @timeout
+
+        assert Gauge.Interface.set_level(gauge, value) == :ok
+        assert_receive {:given, "Level", ^value}, @timeout
+        assert Gauge.Interface.level(gauge) == {:ok, value}
+        assert RemoteObject.get_all(gauge, Gauge.Interface) == {:ok, %{"Level" => value}}
+
+        assert Gauge.Interface.echo(gauge, 0.5) == {:ok, 0.5}
+      end
+
+      assert conns == {gauge.bus, DBus.get_conn(:session)}
+      assert Process.alive?(gauge.bus)
+    end
+
+    # The client above is this library too, and would agree with its own mistake.
+    @tag :dbus_send
+    test "is that of another program", %{gauge: gauge} do
+      args = ~w[--session --print-reply --reply-timeout=5000 --dest=#{gauge.destination} /gauge
+                org.example.exdbus.Gauge.Echo]
+
+      for {text, value} <- [{"nan", :nan}, {"inf", :infinity}, {"-inf", :neg_infinity}] do
+        {output, status} =
+          System.cmd("dbus-send", args ++ ["double:#{text}"], stderr_to_stdout: true)
+
+        assert {status, output =~ ~r/^ *double #{text}$/m} == {0, true}, output
+        assert_receive {:given, "Echo", ^value}, @timeout
+      end
+
+      assert Gauge.Interface.echo(gauge, 0.5) == {:ok, 0.5}
+    end
+  end
+
   test "what cannot be called is not sent", %{probe: probe} do
     contract = Probe.Interface
     too_long = "a." <> String.duplicate("b", 254)

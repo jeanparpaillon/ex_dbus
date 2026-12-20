@@ -192,8 +192,9 @@ defmodule DBus.Interface.Client do
 
   defp type(:boolean, _direction), do: quote(do: boolean())
   defp type(:byte, _direction), do: quote(do: byte())
-  defp type(:double, :in), do: quote(do: number())
-  defp type(:double, :out), do: quote(do: float())
+  # A NaN and the infinities are values of D-Bus, and no float of Erlang.
+  defp type(:double, :in), do: quote(do: number() | :nan | :infinity | :neg_infinity)
+  defp type(:double, :out), do: quote(do: float() | :nan | :infinity | :neg_infinity)
   defp type(type, _direction) when type in [:int16, :int32, :int64], do: quote(do: integer())
 
   defp type(type, _direction) when type in [:uint16, :uint32, :uint64] do

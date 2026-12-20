@@ -98,7 +98,8 @@ The rule for the names of the functions (§3.2) was tried on what runs on one Ub
 | a property that can be written | `set_greeting(object, value)` | `:ok` |
 
 Each has a `@spec` written from the types, and a `@doc` that gives the D-Bus name. The parameters
-have the names of the arguments, where Elixir can write them.
+have the names of the arguments, where Elixir can write them. A `d` is a float, or `:nan`,
+`:infinity` or `:neg_infinity`, and the spec says so: Dialyzer then accepts a clause for them.
 
 **The name** is that of the member in snake case: `Macro.underscore/1`, with `-` made `_`, since
 properties of GNOME are named `status-text`. A getter has no `get_`: NetworkManager has both a

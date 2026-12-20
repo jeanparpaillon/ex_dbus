@@ -365,13 +365,14 @@ defmodule DBus.InterfaceTest do
 
     test "have a spec, from the types" do
       error = "{:error, DBus.RemoteObject.error()}"
+      no_number = ":nan | :infinity | :neg_infinity"
 
       for {module, function, expected} <- [
             {Hello.Interface, {:say_hello, 2},
              "say_hello(DBus.RemoteObject.t(), String.t()) :: {:ok, String.t()} | #{error}"},
             {Panel.Interface, {:reset, 1}, "reset(DBus.RemoteObject.t()) :: :ok | #{error}"},
             {Panel.Interface, {:paint, 3},
-             "paint(DBus.RemoteObject.t(), binary() | [byte()], number()) :: " <>
+             "paint(DBus.RemoteObject.t(), binary() | [byte()], number() | #{no_number}) :: " <>
                "{:ok, [byte()]} | #{error}"},
             {Panel.Interface, {:get_layout, 3},
              "get_layout(DBus.RemoteObject.t(), integer(), [String.t()]) :: " <>
@@ -381,7 +382,9 @@ defmodule DBus.InterfaceTest do
              "attach(DBus.RemoteObject.t(), %{optional(String.t()) => :dbus_fd.fd()}) :: " <>
                "{:ok, {:dbus_fd.fd(), [:dbus_fd.fd()]}} | #{error}"},
             {Panel.Interface, {:set_level, 2},
-             "set_level(DBus.RemoteObject.t(), number()) :: :ok | #{error}"}
+             "set_level(DBus.RemoteObject.t(), number() | #{no_number}) :: :ok | #{error}"},
+            {Panel.Interface, {:level, 1},
+             "level(DBus.RemoteObject.t()) :: {:ok, float() | #{no_number}} | #{error}"}
           ] do
         assert spec(module, function) == expected
       end

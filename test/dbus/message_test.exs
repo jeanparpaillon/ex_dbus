@@ -161,6 +161,15 @@ defmodule DBus.MessageTest do
     end
   end
 
+  test "a double that is no number is an atom, and a string in a variant without a type" do
+    for atom <- [:nan, :infinity, :neg_infinity] do
+      typed = Message.dbus_variant(type: :double, value: atom)
+      call = Message.method_call(@path, "Frob", signature: "dvv", args: [atom, typed, atom])
+
+      assert Message.args(received(call)) == [atom, atom, Atom.to_string(atom)]
+    end
+  end
+
   test "fd/2 resolves an index in the descriptors of the message" do
     message =
       @path

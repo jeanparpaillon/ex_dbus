@@ -86,12 +86,15 @@ defmodule Panel.Client do
     for copy <- [first | others], do: :ok = :dbus_fd.close(copy)
   end
 
+  # The clause of the atoms is for Dialyzer too: it refuses one that a spec leaves no value for.
   @spec brighten(RemoteObject.t()) :: {:ok, float()} | {:error, String.t()}
   def brighten(panel) do
-    with {:ok, level} <- Panel.Interface.level(panel),
-         :ok <- Panel.Interface.set_level(panel, level * 2) do
-      Panel.Interface.level(panel)
+    with {:ok, level} when is_float(level) <- Panel.Interface.level(panel),
+         :ok <- Panel.Interface.set_level(panel, level * 2),
+         {:ok, level} when is_float(level) <- Panel.Interface.level(panel) do
+      {:ok, level}
     else
+      {:ok, level} when level in [:nan, :infinity, :neg_infinity] -> {:error, "no number"}
       {:error, %DBus.Error{name: name}} -> {:error, name}
       {:error, :timeout} -> {:error, "too slow"}
       {:error, _reason} -> {:error, "not reached"}

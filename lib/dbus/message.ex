@@ -42,6 +42,14 @@ defmodule DBus.Message do
 
       DBus.Message.dbus_variant(type: {:array, :string}, value: ["a", "b"])
 
+  A double (`d`) is a float, or one of the atoms `:nan`, `:infinity` and `:neg_infinity`: Erlang
+  has no float for these values, and any program may send them, to a server as to a client.
+  **Arithmetic on one raises**, so a value that comes from the bus is checked first, with
+  `is_float/1` for example. In a variant, an atom without a type is sent as a string, `:nan` as
+  `"nan"`:
+
+      DBus.Message.dbus_variant(type: :double, value: :nan)
+
   It is `:dbus_message` and the builders of erlang-dbus, for Elixir.
   """
   require Record

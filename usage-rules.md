@@ -40,8 +40,7 @@ beside this file: read `DBus.Interface`, `DBus.Server` and `DBus.Service` to ser
 - `DBus.Server.emit/3` and `DBus.Server.properties_changed/2` work in a callback of the server only, and not
   in `init/1`. From anywhere else, send the server a message, and emit in `handle_info/2`.
 - Write `:ok = DBus.Server.emit(...)`: what does not fit the contract is an `{:error, reason}`, and is not sent.
-- What a client sets is announced already. Call `DBus.Server.properties_changed/2` for what the application
-  changes by itself, with the new values: `%{"Greeting" => "Hey"}`.
+- `DBus.Server.properties_changed/2` is for what the application changes. What a client sets is announced already.
 
 ## The name
 
@@ -52,8 +51,9 @@ beside this file: read `DBus.Interface`, `DBus.Server` and `DBus.Service` to ser
 ## Variants
 
 - State the type of what a variant holds, after `require DBus.Message`:
-  `DBus.Message.dbus_variant(type: :uint32, value: 1)`. Without it, a binary is sent as a string, an integer with
-  the type its size suggests, and a list or a map is refused. Bytes need `type: {:array, :byte}`.
+  `DBus.Message.dbus_variant(type: :uint32, value: 1)`. Without it, a binary or an atom is sent as a string, an
+  integer with the type its size suggests, and a list or a map is refused. Bytes need `type: {:array, :byte}`.
+- A `"d"` is a float, or `:nan`, `:infinity` or `:neg_infinity`: check it before any arithmetic.
 - The value of a property is not one: give it bare, unless its own type is `"v"` or has one, as `"a{sv}"`.
 
 ## Tests
