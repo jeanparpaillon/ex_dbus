@@ -116,8 +116,9 @@ would have built.
 | `method_return(call, signature, values)` | `:dbus_method_return.build/3` |
 | `error(call, name, text)` | `:dbus_error.build/3` |
 | `type/1`, `serial/1`, `body/1`, `fd/2` | `:dbus_message.get_type/1`, `get_serial/1`, `get_body/1`, `fd/2` |
+| `signature/1` | `:dbus_message.get_signature/1`: `""` without argument |
 | `args/1` | `:dbus_message.get_args/1` (erlang-dbus task 7.7): always a list |
-| `path/1`, `interface/1`, `member/1`, `sender/1`, `destination/1`, `error_name/1`, `reply_serial/1`, `signature/1` | `:dbus_message.find_field/2`, and `nil` for a field that is not there (`""` for `signature/1`) |
+| `path/1`, `interface/1`, `member/1`, `sender/1`, `destination/1`, `error_name/1`, `reply_serial/1` | `:dbus_message.find_field/2`, and `nil` for a field that is not there |
 | `no_reply_expected?/1` | `:dbus_method_call.no_reply_expected/1` |
 | `parse_signature!/1` | `:dbus_message.parse_signature/1`, raising |
 
@@ -131,12 +132,12 @@ would have built.
   cannot read an Erlang macro. The fact that a field of a built message is
   held in a `dbus_variant` record while a field of a decoded one is the bare
   value: the readers return the bare value in both cases. And the type
-  codes, because `signature/1` writes the signature of a built message,
-  which has its parsed types and no `SIGNATURE` field yet, and erlang-dbus
-  exports the parser of a signature and not its writer.
-- The records `dbus_message`, `dbus_header` and `dbus_variant` stay
-  extracted from `dbus/include/dbus.hrl`. A variant in a body is a
-  `dbus_variant` record.
+  codes, because an error names the type of a value as D-Bus writes it, and
+  erlang-dbus exports the parser of a signature and not its writer.
+- The records `dbus_message` and `dbus_variant` are extracted from
+  `dbus/include/dbus.hrl`. A variant in a body is a `dbus_variant` record. Of
+  `dbus_message`, the field `fds` alone is public in erlang-dbus: nothing in
+  `lib/` reads or writes another one.
 - **Not there:** functions that build a message step by step, and the
   `allow_interactive_authorization` flag, which `:dbus_method_call` has no
   option for. `signal/3` comes with #5.

@@ -10,7 +10,6 @@ defmodule DBus.MessageTest do
   @interface "org.example.exdbus"
   @destination "org.example.exdbus.Destination"
   @error "org.example.exdbus.Error.OutOfPaper"
-  @sender ":1.42"
 
   describe "method_call/3" do
     test "reads back, built and received" do
@@ -54,14 +53,13 @@ defmodule DBus.MessageTest do
       end
     end
 
-    test "carries its flags" do
+    # `no_auto_start` has no reader: what the bus makes of it is in `DBus.MessageBusTest`.
+    test "says that it wants no reply" do
       quiet = received(Message.method_call(@path, "Frob", no_reply_expected: true))
       assert Message.no_reply_expected?(quiet)
 
-      # 2 is `NO_AUTO_START`, "Message Format" in the specification.
       no_start = received(Message.method_call(@path, "Frob", no_auto_start: true))
       refute Message.no_reply_expected?(no_start)
-      assert no_start |> Message.dbus_message(:header) |> Message.dbus_header(:flags) == 2
     end
 
     test "refuses an option it does not know" do
@@ -102,13 +100,12 @@ defmodule DBus.MessageTest do
   end
 
   describe "method_return/3" do
-    test "reads back, addressed to the caller" do
+    test "reads back" do
       return = Message.method_return(received_call(7), "sa{sv}", ["a", %{}])
 
       for message <- [return, received(return)] do
         assert Message.type(message) == :method_return
         assert Message.reply_serial(message) == 7
-        assert Message.destination(message) == @sender
         assert Message.signature(message) == "sa{sv}"
         assert ["a", empty] = Message.args(message)
         assert Enum.empty?(empty)
@@ -125,14 +122,13 @@ defmodule DBus.MessageTest do
 
   describe "error/3" do
     # Without `REPLY_SERIAL` the bus closes the connection that sends it.
-    test "reads back, addressed to the caller" do
+    test "reads back" do
       error = Message.error(received_call(7), @error, "Tray 2 is empty")
 
       for message <- [error, received(error)] do
         assert Message.type(message) == :error
         assert Message.error_name(message) == @error
         assert Message.reply_serial(message) == 7
-        assert Message.destination(message) == @sender
         assert Message.signature(message) == "s"
         assert Message.args(message) == ["Tray 2 is empty"]
       end
@@ -176,7 +172,7 @@ defmodule DBus.MessageTest do
   end
 
   describe "a signature" do
-    # The parser is erlang-dbus's, so what it read and `signature/1` wrote again
+    # The parser is erlang-dbus's, so what it read and `write_types/1` wrote again
     # is the same only if every code is the right one.
     test "is written back as it was given, for every type" do
       for signature <-
@@ -184,6 +180,7 @@ defmodule DBus.MessageTest do
               ["", "ssa{sv}(ii)"] do
         call = Message.method_call(@path, "Frob", signature: signature)
         assert Message.signature(call) == signature
+        assert signature |> Message.parse_signature!() |> Message.write_types() == signature
       end
     end
 
@@ -220,17 +217,9 @@ defmodule DBus.MessageTest do
     received
   end
 
-  # `SENDER` is the bus's to write, and no builder sets it. 7 is its code.
+  # It has no `SENDER`, which is the bus's to write: see `DBus.MessageBusTest`.
   defp received_call(serial) do
-    call = Message.method_call(@path, "Frob", interface: @interface)
-    header = Message.dbus_message(call, :header)
-    sender = {7, Message.dbus_variant(type: :string, value: @sender)}
-    fields = [sender | Message.dbus_header(header, :fields)]
-
-    received(
-      Message.dbus_message(call, header: Message.dbus_header(header, fields: fields)),
-      serial
-    )
+    received(Message.method_call(@path, "Frob", interface: @interface), serial)
   end
 end
 
@@ -270,6 +259,45 @@ defmodule DBus.MessageBusTest do
 
     assert call(client, name, @path, @interface, "Print", "s", ["b"]) == {:ok, "b"}
     assert DBus.get_conn(:session) == conn
+  end
+
+  # The bus writes the `SENDER` of the call, and that is where the replies go.
+  test "a reply is addressed to the caller", %{client: client} do
+    conn = DBus.get_conn(:session)
+    :ok = Connection.export(conn, @path)
+
+    call =
+      Message.method_call(@path, "Frob",
+        interface: @interface,
+        destination: DBus.Bus.unique_name(DBus.get_proxy(:session))
+      )
+
+    {:ok, serial} = Connection.send(client.conn, call)
+    assert_receive {:dbus, ^conn, :method_call, ^serial, call}, 5_000
+    caller = DBus.Bus.unique_name(client.bus)
+    assert Message.sender(call) == caller
+
+    for reply <- [Message.method_return(call, "s", ["a"]), Message.error(call, @error, "b")] do
+      {:ok, received} = :dbus_message.as_received(reply, 1)
+
+      for message <- [reply, received] do
+        assert Message.destination(message) == caller
+        assert Message.reply_serial(message) == serial
+      end
+    end
+  end
+
+  # Nobody has the name, and no service is declared for it. The bus says which of the two it
+  # went by: it looks for a service to start, unless the flag tells it not to.
+  test "no_auto_start: starts no service", %{client: client} do
+    call = fn opts ->
+      opts = [interface: @interface, destination: "org.example.exdbus.Nobody"] ++ opts
+      {:error, {name, _text}} = DBus.RPC.call(client.conn, Message.method_call(@path, "M", opts))
+      name
+    end
+
+    assert call.([]) == "org.freedesktop.DBus.Error.ServiceUnknown"
+    assert call.(no_auto_start: true) == "org.freedesktop.DBus.Error.NameHasNoOwner"
   end
 
   defp answer(conn, build) do

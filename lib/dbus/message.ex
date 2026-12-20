@@ -54,13 +54,6 @@ defmodule DBus.Message do
   @type t() :: record(:dbus_message)
 
   Record.defrecord(
-    :dbus_header,
-    Record.extract(:dbus_header, from_lib: "dbus/include/dbus.hrl")
-  )
-
-  @type header() :: record(:dbus_header)
-
-  Record.defrecord(
     :dbus_variant,
     Record.extract(:dbus_variant, from_lib: "dbus/include/dbus.hrl")
   )
@@ -112,7 +105,6 @@ defmodule DBus.Message do
   @field_reply_serial 5
   @field_destination 6
   @field_sender 7
-  @field_signature 8
 
   ###
   ### Builders
@@ -312,14 +304,7 @@ defmodule DBus.Message do
   argument.
   """
   @spec signature(t()) :: String.t()
-  def signature(message) do
-    # The marshaller writes the field when it encodes the message. Until then a
-    # built message has the parsed types, and no field.
-    case dbus_message(message, :body_sig) do
-      :undefined -> field(message, @field_signature) || ""
-      types -> write_types(types)
-    end
-  end
+  defdelegate signature(message), to: :dbus_message, as: :get_signature
 
   @doc """
   Tells whether the caller asked for no reply.

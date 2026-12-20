@@ -335,6 +335,8 @@ defmodule DBus.RemoteObjectTest do
     end
 
     test "that has no text has its name for one", %{probe: probe} do
+      # Other programs send such an error, and no builder makes it. `body_sig` and `body` are
+      # internal to erlang-dbus: a release of it may break this test, and no application.
       no_text = fn call ->
         call
         |> Message.error("org.example.exdbus.Error.Mute", "")
