@@ -664,6 +664,35 @@ defmodule DBus.RemoteObjectTest do
     assert Process.info(self(), :messages) == {:messages, []}
   end
 
+  # What the module documentation says of who answers, and the way it gives to call the owner.
+  test "a call to a well-known name takes the reply of any client, and one to its owner the " <>
+         "owner's",
+       %{client: client, probe: probe} do
+    name = "org.example.exdbus.Owned"
+    {:ok, :primary_owner} = DBus.Bus.request_name(DBus.get_proxy(:session), name)
+    forger = start_client(:forger)
+
+    {:ok, owner} = Interfaces.Bus.get_name_owner(RemoteObject.bus(client.conn), name)
+    assert owner == probe.destination
+
+    assert answered_first(%{probe | destination: name}, forger) == {:ok, ["forged"]}
+    assert answered_first(%{probe | destination: owner}, forger) == {:ok, ["owner"]}
+  end
+
+  # The bus handles the messages of one connection in their order: once it has answered the
+  # forger, it has passed on the forged reply, which so comes before that of the owner.
+  defp answered_first(object, forger) do
+    waiting = Task.async(fn -> RemoteObject.call(object, Probe.Interface, "Hold", []) end)
+    assert_receive {:held, call}, @timeout
+
+    forged = Message.method_return(call.message, "s", ["forged"])
+    :ok = Connection.reply(forger.conn, call.message, forged)
+    {:ok, _id} = Interfaces.Bus.get_id(RemoteObject.bus(forger.conn))
+
+    :ok = DBus.Server.reply(call, ["owner"])
+    Task.await(waiting)
+  end
+
   test "a method annotated NoReply is not waited for, unless it returns something", context do
     probe = %{context.probe | timeout: :infinity}
 

@@ -7,6 +7,10 @@ defmodule DBus.RPC do
   The call is made in the process that calls, which waits for the reply: 5 seconds, unless
   a timeout is given.
 
+  The reply to a call to a unique name, or to the bus, comes from the one it was made to,
+  or from the bus. **That of a call to a well-known name comes from any client** that gives
+  its serial: "Who answers" in `DBus.RemoteObject` says how to call the owner instead.
+
   It is `:dbus_rpc`, of erlang-dbus, for Elixir.
   """
   alias DBus.{Connection, Message}

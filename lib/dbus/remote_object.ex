@@ -46,6 +46,39 @@ defmodule DBus.RemoteObject do
   `DBus.Server.reply/2`. **An object that calls itself** waits for itself, until the
   timeout.
 
+  ## Who answers
+
+  A call to a unique name, as `":1.42"`, or to the bus, is answered by the one it was made
+  to, or by the bus, and by no other. **A call to a well-known name is answered by any
+  client** that gives the serial of the call: only the bus knows who has the name. The
+  default configuration of a system bus refuses such a reply, and that of a session bus
+  lets any client send it.
+
+  Where that matters, ask the bus for the owner, and call it by its unique name:
+
+      bus = DBus.RemoteObject.bus(:session)
+
+      hello =
+        case DBus.Interfaces.Bus.get_name_owner(bus, "org.example.Hello") do
+          {:ok, owner} -> %{hello | destination: owner}
+          {:error, %DBus.Error{name: "org.freedesktop.DBus.Error.NameHasNoOwner"}} -> hello
+        end
+
+    * **A name that has no owner is called as it is.** That call starts the service if the
+      bus can, which a call to a unique name never does, and is not protected. One that
+      nobody can start fails as it does without this.
+    * **The owner may change.** Ask again before each call, or follow it with the signal
+      `NameOwnerChanged` of the bus (`subscribe/3`). A call to an owner that has ended is
+      `org.freedesktop.DBus.Error.ServiceUnknown`, as for a name that nobody has. Do not
+      make it again by itself: nothing tells that error of the bus from the same one
+      answered by the service, which then ran the method.
+    * **In a sandbox of Flatpak**, a client that may talk to a name may ask for its owner
+      and call it. xdg-dbus-proxy passes it one reply for each call, by its serial: one of
+      another client that comes first makes the call time out, rather than answer it.
+
+  `get/3`, `set/4` and `get_all/2` are calls too. `subscribe/3` and `watch/2` follow the
+  owner already.
+
   ## Errors
 
   `{:error, reason}` is one of:

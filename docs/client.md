@@ -198,6 +198,41 @@ more, `ReloadConfig` and `GetConnectionAppArmorSecurityContext`: they are its ow
 `DBus.Bus` stays the way to ask for a name or to add a match rule: it gives `:primary_owner`, where
 the contract gives 1. The documentation of each says so.
 
+### 3.7 Who answers a call
+
+**A call to a well-known name is answered by any client that gives its serial**, and one to a unique
+name or to the bus by the one it was made to, or by the bus. erlang-dbus compares the `SENDER` of
+a reply with the destination of its call, and a well-known name is never a `SENDER`
+([its conformance](https://github.com/jeanparpaillon/erlang-dbus/blob/master/docs/conformance.md)
+§2.9). Most services are called by their well-known name.
+
+The default `system.conf` of dbus-daemon allows only the replies that were requested, and should
+stop such a reply. Its `session.conf` lets any client send any reply, and the clients of a session
+bus are usually those of one user. Tried on a private session bus, with a third client that answers
+before the service: the call to `org.example.Owned` returned what the third client sent, and the
+call to its owner, `:1.1`, what the service sent.
+
+The library does not ask for the owner (§8, 3). The documentation of `DBus.RemoteObject` says how to
+do it, and what it gives:
+
+- **A service that is not started has no owner.** `GetNameOwner` answers `NameHasNoOwner` for a
+  name that the bus can start, and a call to a unique name starts nothing. That name is called as it
+  is, which starts the service, and that first call is not protected. A name that nobody can start
+  then fails as it does today, with `ServiceUnknown`.
+- **The owner may change between the two.** A call to a unique name that has ended is
+  `ServiceUnknown` from the bus (`NameHasNoOwner` without auto-start), and was not delivered. But
+  `DBus.RPC` does not say who sent an error, and a service may answer the same one after it ran the
+  method: the call is not made again by itself.
+- **A sandbox of Flatpak lets it be done.** Read in the source of xdg-dbus-proxy on 2026-12-21, not
+  tried: a client that may talk to a name may ask for its owner, and call it, since the proxy
+  follows the owners of the names that it filters. One that may only see the name is refused both
+  calls. The proxy passes one reply for each call, matched by its serial and not by its sender: a
+  reply of a third client that comes first gets through, erlang-dbus drops it, and the proxy drops
+  the one of the owner. The call times out rather than take the wrong answer.
+
+`subscribe/3` and `watch/2` follow the owner already, with `NameOwnerChanged`, but only for the
+names that a subscription is for.
+
 ## 4. Checked against the model
 
 1. **Repository and layer.** A typed proxy is ex_dbus's. `DBus.RemoteObject` stands on
@@ -231,7 +266,9 @@ service of the example:
 - a method that answers after the timeout leaves the mailbox empty;
 - the same struct works after the connection is lost;
 - an annotated method returns at once, from a server that never answers;
-- the bus: `list_names/1`, `get_name_owner/2` and its error, `features/1`.
+- the bus: `list_names/1`, `get_name_owner/2` and its error, `features/1`;
+- a third client that answers first is taken for the owner of a well-known name, and not for the
+  unique name that `get_name_owner/2` gives (§3.7).
 
 Those in bold are the *Done when* of #8.
 
@@ -278,6 +315,12 @@ The questions this plan left open, as answered on 2026-12-19.
    methods, `Inhibit` of logind among them, but who closes what was to be designed, and the server
    did not return descriptors either. They came with
    [#41](https://github.com/jeanparpaillon/ex_dbus/issues/41) ([file descriptors](file-descriptors.md)).
+3. **A call to a well-known name is not protected, and the documentation says how to protect it**
+   (§3.7, decided on 2026-12-21 for [#56](https://github.com/jeanparpaillon/ex_dbus/issues/56)).
+   Asking the bus for the owner costs a round trip at each call, as much as the call itself (§2). A
+   remote object is data and cannot keep the owner, and following it needs a process. A service
+   that is not started has none, and starting it first is two round trips more. Not taken: each
+   call protected, or those of a remote object that asks for it, by an option of `new/4`.
 
 ## 9. Tasks
 

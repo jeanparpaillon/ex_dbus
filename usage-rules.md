@@ -9,8 +9,7 @@ beside this file: read `DBus.Interface`, `DBus.Server` and `DBus.Service` to ser
 
 ## Three layers, three modules
 
-- **The contract**, `use DBus.Interface`: methods, properties and signals, with their D-Bus types. No object
-  path, and no code.
+- **The contract**, `use DBus.Interface`: methods, properties and signals, with their D-Bus types. No path, no code.
 - **The server**, `use DBus.Server`: the handlers and the state of **one** object, in a process. No path, no name.
 - **The service**, `use DBus.Service`: the bus name, and which server is at which path. No handler.
 - Start `{DBus, [:session]}`, or `:system`, then the service with `bus: :session`, in the supervision tree of the
@@ -69,6 +68,7 @@ beside this file: read `DBus.Interface`, `DBus.Server` and `DBus.Service` to ser
   **Close a file descriptor that you receive**, with `:dbus_fd.close/1`. One that you give stays yours.
 - The process that calls waits for the reply, 5 seconds or the `timeout:` of the remote object. A handler that
   calls holds its object, and **an object that calls itself** waits for itself: call from a task.
+- **Any client can answer a call to a well-known name.** If it matters, call the owner as `DBus.RemoteObject` says.
 - `DBus.RemoteObject.subscribe/3`, with the name of a signal, returns `{:ok, ref}`. The process then receives
   `{:dbus_signal, ref, "Greeted", ["Ada"]}`. Add no match rule, and do not use `DBus.Connection.subscribe/1`.
 - `DBus.RemoteObject.watch/2` does it for the properties: `{:dbus_properties, ref, %{"Greeting" => "Hey"}, names}`,
