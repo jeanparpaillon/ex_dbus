@@ -29,6 +29,8 @@ beside this file: read `DBus.Interface`, `DBus.Server` and `DBus.Service` to ser
   wrong types, `Introspectable`, `Properties` and `Peer` never reach it: no clause, and no contract, for them.
 - Refuse a call with `{:error, "org.example.Hello.Error.NoName", "text", state}`, or
   `raise DBus.Error.InvalidArgs, message: "text"`. Any other exception is a `Failed` for the caller.
+- Before asking the user (polkit), read `DBus.Message.allow_interactive_authorization?(call.message)`. If it is
+  `false`, raise `DBus.Error.InteractiveAuthorizationRequired`, not `AccessDenied`: the caller may call again.
 - A handler that takes its time holds its object. Return `{:noreply, state}`, and answer from a task with
   `DBus.Server.reply/2` or `DBus.Server.reply_error/3`. Nobody does it for you: an unanswered call times out.
 - The value of an `h` is a file descriptor. **A handler closes none**, given or returned: the library does it
@@ -68,6 +70,9 @@ beside this file: read `DBus.Interface`, `DBus.Server` and `DBus.Service` to ser
   **Close a file descriptor that you receive**, with `:dbus_fd.close/1`. One that you give stays yours.
 - The process that calls waits for the reply, 5 seconds or the `timeout:` of the remote object. A handler that
   calls holds its object, and **an object that calls itself** waits for itself: call from a task.
+- A service that may ask the user (polkit) does so only if the call allows it. Set
+  `%{object | allow_interactive_authorization: true, timeout: 120_000}` for a call that a person waits on, with a
+  timeout long enough for them to answer. Never by default.
 - **Any client can answer a call to a well-known name.** If it matters, call the owner as `DBus.RemoteObject` says.
 - `DBus.RemoteObject.subscribe/3`, with the name of a signal, returns `{:ok, ref}`. The process then receives
   `{:dbus_signal, ref, "Greeted", ["Ada"]}`. Add no match rule, and do not use `DBus.Connection.subscribe/1`.

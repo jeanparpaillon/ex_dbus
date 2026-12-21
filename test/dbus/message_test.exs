@@ -62,6 +62,18 @@ defmodule DBus.MessageTest do
       refute Message.no_reply_expected?(no_start)
     end
 
+    test "says that the caller can wait while the service asks the user" do
+      allowed = Message.method_call(@path, "Frob", allow_interactive_authorization: true)
+      assert Message.allow_interactive_authorization?(received(allowed))
+      refute Message.no_reply_expected?(received(allowed))
+
+      for opts <- [[], [allow_interactive_authorization: false], [no_reply_expected: true]] do
+        refute Message.allow_interactive_authorization?(
+                 received(Message.method_call(@path, "Frob", opts))
+               )
+      end
+    end
+
     test "refuses an option it does not know" do
       assert_raise ArgumentError, fn -> Message.method_call(@path, "Frob", interfaces: "x") end
     end

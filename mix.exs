@@ -44,7 +44,11 @@ defmodule DBus.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:dbus, "~> 1.0"},
+      # The option allow_interactive_authorization of :dbus_method_call.build/4 is in
+      # erlang-dbus since 7.11, and on Hex from 1.1.0: until it is published, the commit.
+      # 1.0.0 ignores the option, and the flag would not be sent.
+      {:dbus,
+       github: "jeanparpaillon/erlang-dbus", ref: "ee3e5ec1829cc809d3a48030a00b61bc6479297f"},
 
       # Development
       {:dialyxir, "~> 1.4.0", only: [:dev, :test], runtime: false},

@@ -26,7 +26,9 @@ defmodule DBus.RemoteObject do
       connection;
     * `destination` - the name of the service, well-known or unique;
     * `path` - the path of the object;
-    * `timeout` - how long a call waits for its reply, in milliseconds, or `:infinity`.
+    * `timeout` - how long a call waits for its reply, in milliseconds, or `:infinity`;
+    * `allow_interactive_authorization` - whether the service may ask the user before it
+      allows a call, `false` by default. The section of that name says more.
 
   With an address or a name for `bus`, the connection is looked up at each call: the struct can be
   kept, and works again once a connection that was lost is back. It names no interface,
@@ -35,6 +37,24 @@ defmodule DBus.RemoteObject do
   Another object of the same service, or another timeout, is an update of it:
 
       Hello.Interface.say_hello(%{hello | timeout: 30_000}, "Ada")
+
+  ## Interactive authorization
+
+  A service may ask the user, through polkit or the like, before it allows a call: for a
+  password, or a confirmation. It does so only for a call that says that the caller can
+  wait for it, with the flag `ALLOW_INTERACTIVE_AUTHORIZATION`. Each call of an object
+  with `allow_interactive_authorization: true` has it, `get/3`, `set/4` and `get_all/2`
+  included, as writing a property may need an authorization as much as a method:
+
+      %{login | allow_interactive_authorization: true, timeout: 120_000}
+
+  **Give it a long timeout**: the 5 seconds of the default are not enough for a person
+  to answer. Without the flag, a service may answer
+  `org.freedesktop.DBus.Error.InteractiveAuthorizationRequired` where it would have
+  asked, which tells the caller that it can call again with it. The specification asks a
+  client not to set it unless it is asked to ("Message Format"): set it on an object that
+  a person waits on, not by default. The match rules of `subscribe/3` and `watch/2` are
+  calls to the bus, and never have it.
 
   ## The process that calls
 
@@ -181,13 +201,20 @@ defmodule DBus.RemoteObject do
   @no_reply {"org.freedesktop.DBus.Method.NoReply", "true"}
 
   @enforce_keys [:bus, :destination, :path]
-  defstruct [:bus, :destination, :path, timeout: @default_timeout]
+  defstruct [
+    :bus,
+    :destination,
+    :path,
+    timeout: @default_timeout,
+    allow_interactive_authorization: false
+  ]
 
   @type t() :: %__MODULE__{
           bus: DBus.instance() | pid(),
           destination: String.t(),
           path: String.t(),
-          timeout: timeout()
+          timeout: timeout(),
+          allow_interactive_authorization: boolean()
         }
 
   @typedoc """
@@ -223,14 +250,26 @@ defmodule DBus.RemoteObject do
   `bus` is the address that `DBus.start_link/2` was given, such as `:session`, or the name
   if it was given one, or the pid of a connection.
 
-  The option is `:timeout`, 5000 milliseconds by default.
+  The options are the fields of the same names:
+
+    * `:timeout` - 5000 milliseconds by default;
+    * `:allow_interactive_authorization` - `false` by default. The module documentation
+      says when to set it, with a longer timeout.
   """
   @spec new(DBus.instance() | pid(), destination :: String.t(), path :: String.t(), [
-          {:timeout, timeout()}
+          {:timeout, timeout()} | {:allow_interactive_authorization, boolean()}
         ]) :: t()
   def new(bus, destination, path, opts \\ []) do
-    opts = Keyword.validate!(opts, timeout: @default_timeout)
-    %__MODULE__{bus: bus, destination: destination, path: path, timeout: opts[:timeout]}
+    opts =
+      Keyword.validate!(opts, timeout: @default_timeout, allow_interactive_authorization: false)
+
+    %__MODULE__{
+      bus: bus,
+      destination: destination,
+      path: path,
+      timeout: opts[:timeout],
+      allow_interactive_authorization: opts[:allow_interactive_authorization]
+    }
   end
 
   @doc """
@@ -528,7 +567,8 @@ defmodule DBus.RemoteObject do
       signature: method.in_types,
       args: args,
       # A method that returns something is waited for, whatever its annotation says.
-      no_reply_expected: method.out == [] and @no_reply in method.annotations
+      no_reply_expected: method.out == [] and @no_reply in method.annotations,
+      allow_interactive_authorization: object.allow_interactive_authorization
     )
     |> Message.dbus_message(fds: fds)
   end

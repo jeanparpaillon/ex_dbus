@@ -213,19 +213,65 @@ defmodule DBus.RemoteObjectTest do
     end
   end
 
+  defmodule Guard.Interface do
+    use DBus.Interface, name: "org.example.exdbus.Guard"
+
+    method "Unlock"
+    property "Code", "s", :readwrite
+  end
+
+  # It tells the test whether each call allows it to ask the user, and refuses to unlock
+  # without asking.
+  defmodule Guard do
+    use DBus.Server, interfaces: [Guard.Interface]
+
+    alias DBus.Message
+
+    @impl true
+    def init(test), do: {:ok, %{test: test, code: "0000"}}
+
+    @impl true
+    def handle_method("Unlock", [], call, state) do
+      send(
+        state.test,
+        {:allowed, "Unlock", Message.allow_interactive_authorization?(call.message)}
+      )
+
+      if Message.allow_interactive_authorization?(call.message) do
+        {:reply, [], state}
+      else
+        raise DBus.Error.InteractiveAuthorizationRequired, message: "Ask the user"
+      end
+    end
+
+    @impl true
+    def handle_get("Code", call, state) do
+      send(state.test, {:allowed, "Get", Message.allow_interactive_authorization?(call.message)})
+      {:reply, state.code, state}
+    end
+
+    @impl true
+    def handle_set("Code", code, call, state) do
+      send(state.test, {:allowed, "Set", Message.allow_interactive_authorization?(call.message)})
+      {:ok, %{state | code: code}}
+    end
+  end
+
   # The service is the connection under test, by its unique name, and the caller is
   # another program, unless a test says otherwise.
   setup %{client: client} do
     start_server("/hello", Hello.Server, greeting: "Hi")
     start_server("/probe", Probe, self())
     start_server("/lamp", Lamp, [])
+    start_server("/guard", Guard, self())
 
     service = DBus.Bus.unique_name(DBus.get_proxy(:session))
 
     {:ok,
      hello: RemoteObject.new(client.conn, service, "/hello"),
      probe: RemoteObject.new(client.conn, service, "/probe"),
-     lamp: RemoteObject.new(client.conn, service, "/lamp")}
+     lamp: RemoteObject.new(client.conn, service, "/lamp"),
+     guard: RemoteObject.new(client.conn, service, "/guard")}
   end
 
   test "a method is called with the contract that its server uses", %{hello: hello} do
@@ -739,8 +785,44 @@ defmodule DBus.RemoteObjectTest do
              {:error, {:connection_down, :noproc}}
   end
 
+  describe "an object that allows interactive authorization" do
+    @required "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"
+
+    test "says so on each call, and one that does not is refused", %{guard: guard} do
+      assert {:error, %DBus.Error{name: @required, message: "Ask the user"}} =
+               RemoteObject.call(guard, Guard.Interface, "Unlock", [])
+
+      assert_received {:allowed, "Unlock", false}
+
+      allowed = %{guard | allow_interactive_authorization: true, timeout: 120_000}
+      assert RemoteObject.call(allowed, Guard.Interface, "Unlock", []) == {:ok, []}
+      assert_received {:allowed, "Unlock", true}
+    end
+
+    test "says so to read and to write a property too", %{guard: guard} do
+      allowed = %{guard | allow_interactive_authorization: true}
+
+      assert RemoteObject.set(allowed, Guard.Interface, "Code", "1234") == :ok
+      assert_received {:allowed, "Set", true}
+      assert RemoteObject.get(allowed, Guard.Interface, "Code") == {:ok, "1234"}
+      assert_received {:allowed, "Get", true}
+      assert RemoteObject.get_all(allowed, Guard.Interface) == {:ok, %{"Code" => "1234"}}
+      assert_received {:allowed, "Get", true}
+
+      assert RemoteObject.set(guard, Guard.Interface, "Code", "0000") == :ok
+      assert_received {:allowed, "Set", false}
+      assert RemoteObject.get(guard, Guard.Interface, "Code") == {:ok, "0000"}
+      assert_received {:allowed, "Get", false}
+    end
+  end
+
   test "an option that does not exist is refused" do
-    assert %RemoteObject{timeout: 10} = RemoteObject.new(:session, "a.b", "/", timeout: 10)
+    assert %RemoteObject{timeout: 10, allow_interactive_authorization: false} =
+             RemoteObject.new(:session, "a.b", "/", timeout: 10)
+
+    assert %RemoteObject{allow_interactive_authorization: true} =
+             RemoteObject.new(:session, "a.b", "/", allow_interactive_authorization: true)
+
     assert_raise ArgumentError, fn -> RemoteObject.new(:session, "a.b", "/", time: 10) end
   end
 

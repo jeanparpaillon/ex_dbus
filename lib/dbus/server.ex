@@ -119,6 +119,26 @@ defmodule DBus.Server do
   serving with the state it had before the call. An `exit` or a `throw` is not
   caught: it stops the process, and the call is not answered.
 
+  ### Interactive authorization
+
+  An operation that would be allowed once the user is asked, through polkit or the
+  like, is asked for only if the call allows it: the caller then waits for a person.
+  A handler reads that with `DBus.Message.allow_interactive_authorization?/1` on
+  `call.message`, and refuses a call that does not allow it with
+  `DBus.Error.InteractiveAuthorizationRequired`. The caller then knows that it can
+  call again and allow it, where `DBus.Error.AccessDenied` would tell it that it
+  cannot:
+
+      def handle_method("Unlock", [], call, state) do
+        unless DBus.Message.allow_interactive_authorization?(call.message) do
+          raise DBus.Error.InteractiveAuthorizationRequired, message: "Ask the user"
+        end
+
+        # Ask the user, then answer.
+      end
+
+  The library never asks, and never refuses.
+
   ## Answering later
 
   A handler that cannot answer at once keeps the call and returns

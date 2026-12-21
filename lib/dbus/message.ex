@@ -98,6 +98,7 @@ defmodule DBus.Message do
           | {:args, [term()]}
           | {:no_reply_expected, boolean()}
           | {:no_auto_start, boolean()}
+          | {:allow_interactive_authorization, boolean()}
 
   @type signal_option() ::
           {:destination, String.t() | nil}
@@ -130,7 +131,14 @@ defmodule DBus.Message do
     * `:args` - the list of the arguments, one element per complete type of the
       signature, `[]` by default;
     * `:no_reply_expected` - ask for no reply, neither a return nor an error;
-    * `:no_auto_start` - ask the bus not to start a service to take the call.
+    * `:no_auto_start` - ask the bus not to start a service to take the call;
+    * `:allow_interactive_authorization` - tell the service that the caller can
+      wait while it asks the user, through polkit or the like, before it allows
+      the call. Give such a call a timeout long enough for a person to answer.
+      Without it, a service may answer
+      `org.freedesktop.DBus.Error.InteractiveAuthorizationRequired` where it
+      would have asked. The specification asks a client not to set it unless it
+      is asked to ("Message Format").
 
   An unknown option, or a signature that does not parse, raises `ArgumentError`.
   """
@@ -143,7 +151,8 @@ defmodule DBus.Message do
         signature: "",
         args: [],
         no_reply_expected: false,
-        no_auto_start: false
+        no_auto_start: false,
+        allow_interactive_authorization: false
       ])
 
     {body, options} = Keyword.split(opts, [:signature, :args])
@@ -321,6 +330,20 @@ defmodule DBus.Message do
   """
   @spec no_reply_expected?(t()) :: boolean()
   defdelegate no_reply_expected?(message), to: :dbus_method_call, as: :no_reply_expected
+
+  @doc """
+  Tells whether the caller can wait while the service asks the user, through
+  polkit or the like, before it allows the call.
+
+  A handler reads it on `call.message` before it asks. On a call without it, an
+  operation that asking would allow is refused with
+  `DBus.Error.InteractiveAuthorizationRequired`, which tells the caller that it
+  may call again with the flag. The library never asks, and never refuses.
+  """
+  @spec allow_interactive_authorization?(t()) :: boolean()
+  defdelegate allow_interactive_authorization?(message),
+    to: :dbus_method_call,
+    as: :allow_interactive_authorization
 
   ###
   ### Signatures
