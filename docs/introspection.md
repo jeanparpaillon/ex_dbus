@@ -177,7 +177,9 @@ connection uses only for a path that nothing else exports:
 - **`DBus.start_link/2` starts it**, as the last child of the supervisor that
   `:dbus.start_link/2` returns. That supervisor is `rest_for_one`, so the process
   is started again with each new connection, after it. When `DBus.start_link/2`
-  returns, `/` is held.
+  returns, `/` is held. **It is not started with `monitor: true`**
+  ([#57](https://github.com/jeanparpaillon/ex_dbus/issues/57)): a connection that
+  watches the bus refuses every export, and has no object to walk down to.
 - It is given the registered name of the connection, read once from its pid, and
   not the pid: the name outlives a restart. It cannot ask `DBus.get_conn/1`,
   which calls the supervisor that is starting it.

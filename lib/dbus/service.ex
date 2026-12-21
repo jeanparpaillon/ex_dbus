@@ -72,7 +72,8 @@ defmodule DBus.Service do
 
     * `{:no_bus, bus}` - `DBus` is not started under this address or this name, or
       has no connection at the moment and does not wait for one;
-    * `{:object, path, reason}` - a server did not start;
+    * `{:object, path, reason}` - a server did not start: `DBus.Server.start_link/3` gives
+      the reasons. It is `:monitor` on a bus that `DBus` watches, where nothing is served;
     * `{:name_taken, name}` - another connection owns the name, and the service does
       not wait for it;
     * `{:name, name, reason}` - the bus refused the request.

@@ -6,8 +6,9 @@ defmodule DBus do
   (`DBus.Connection`), the proxy of the bus itself (`DBus.Bus`), through which
   names are requested and match rules added, one that answers on the paths
   above the objects that the application serves, and one that gives each process
-  the signals it asked for. Put it in a supervision tree, ahead of what uses the
-  bus:
+  the signals it asked for. The third is not started on a connection that watches
+  the bus (see "Watching a bus"). Put it in a supervision tree, ahead of what uses
+  the bus:
 
       children = [
         {DBus, [:session]}
@@ -63,6 +64,39 @@ defmodule DBus do
 
   The fourth is behind `DBus.RemoteObject.subscribe/3`.
 
+  ## Watching a bus
+
+  A connection may be given the calls that are for other clients: by a match rule that has
+  `eavesdrop`, or by the bus once it was asked `BecomeMonitor`. It must answer none of them, and
+  is started with `monitor: true`:
+
+      {:ok, _bus} = DBus.start_link(:session, name: Watcher, monitor: true)
+      conn = DBus.get_conn(Watcher)
+      :ok = DBus.Connection.subscribe(conn)
+
+      become_monitor =
+        DBus.Message.method_call("/org/freedesktop/DBus", "BecomeMonitor",
+          interface: "org.freedesktop.DBus.Monitoring",
+          destination: "org.freedesktop.DBus",
+          signature: "asu",
+          args: [["type='method_call',interface='org.example.Hello'"], 0]
+        )
+
+      {:ok, _none} = DBus.RPC.call(conn, become_monitor)
+
+  The process that subscribed then receives each call as `{:dbus, conn, :method_call, serial,
+  message}`, whoever it is for, and the replies to the calls of others. It answers none of them,
+  and neither does the connection. `DBus.Connection` says more.
+
+    * **Nothing is served there.** The third process is not started, and `DBus.Server` and
+      `DBus.Service` fail with `:monitor`.
+    * **After `BecomeMonitor`, the bus closes a connection that sends anything**: a call, a match
+      rule, a request for a name. `DBus.RemoteObject` and `DBus.Bus` are not used on it, nor
+      `DBus.RemoteObject.subscribe/3`, which adds a rule. Another start of `DBus`, with another
+      name, is a connection to call from.
+    * **The rule, or `BecomeMonitor`, goes with the connection.** With `reconnect: true`, send it
+      again at each `{:dbus_up, ref, conn}` that `watch/1` sends.
+
   The rest is `:dbus`, of erlang-dbus, for Elixir.
   """
   alias DBus.Connection
@@ -85,7 +119,8 @@ defmodule DBus do
   """
   @type instance() :: address() | atom()
 
-  @type opt() :: {:name, atom()} | {:reconnect, boolean()} | {:auth_ctx, map()}
+  @type opt() ::
+          {:name, atom()} | {:reconnect, boolean()} | {:monitor, boolean()} | {:auth_ctx, map()}
 
   @doc """
   The specification that starts a bus under a supervisor.
@@ -128,6 +163,8 @@ defmodule DBus do
       again after 100 ms, then after twice as long each time, up to 10 seconds. `false` by
       default. The first connection is not waited for: without a bus, this function fails with
       the option too;
+    * `:monitor` - `true` for a connection that watches the bus, and serves nothing: see "Watching
+      a bus". `false` by default;
     * `:auth_ctx` - that of `:dbus_connection.start_link/2`.
 
   One connection can be started per name, and one per address without a name: a second one
@@ -139,7 +176,7 @@ defmodule DBus do
     options = Enum.reject(options, &(&1 == {:name, nil}))
 
     with {:ok, bus} <- :dbus.start_link(address, options) do
-      case start_children(bus, options[:name] || address) do
+      case start_children(bus, options[:name] || address, children(options)) do
         :ok ->
           {:ok, bus}
 
@@ -153,20 +190,27 @@ defmodule DBus do
     end
   end
 
+  # A connection that watches the bus refuses every export, and has no object to walk down to:
+  # `DBus.Tree` would fail there. `DBus.Signals` exports nothing, and sends nothing until a
+  # process subscribes.
+  defp children(options) do
+    if options[:monitor] == true, do: [DBus.Signals], else: [DBus.Tree, DBus.Signals]
+  end
+
   # After the two others under their `:rest_for_one` supervisor, so that they are
   # started again with each new connection.
   #
   # They are given the name of the connection, which outlives a restart when the pid does
   # not. `get_conn/1` cannot be asked for it then: it calls the supervisor, which is busy
   # starting its children.
-  defp start_children(bus, instance) do
+  defp start_children(bus, instance, children) do
     conn =
       case Connection.registered_name(get_conn(instance)) do
         {:ok, name} -> name
         :error -> nil
       end
 
-    Enum.reduce_while([DBus.Tree, DBus.Signals], :ok, fn module, :ok ->
+    Enum.reduce_while(children, :ok, fn module, :ok ->
       case start_child(bus, module, conn) do
         {:ok, pid} when is_pid(pid) -> {:cont, :ok}
         # It is not started without a connection, which has just ended.

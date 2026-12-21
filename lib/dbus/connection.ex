@@ -9,7 +9,8 @@ defmodule DBus.Connection do
     * a reply, to the process that sent the call, which need not subscribe;
     * a method call, to the process that exported its path (`export/3`), and to
       no other;
-    * a signal, to every process that called `subscribe/1`.
+    * a signal, to every process that called `subscribe/1`. So does a method call on
+      a connection that watches the bus, and the reply to a call of another client.
 
   It is `:dbus_connection`, of erlang-dbus, for Elixir.
   """
@@ -31,6 +32,19 @@ defmodule DBus.Connection do
 
   defdelegate start_link(addresses), to: :dbus_connection
 
+  @doc """
+  Connect to a peer, and authenticate.
+
+  `DBus.start_link/2` does it, and is the one to use: this is for a peer that is no bus,
+  or for a test. `addresses` is what `:dbus_address.parse/1` returns.
+
+  Options:
+
+    * `monitor: true` - the connection watches a bus, and serves nothing: it answers no
+      method call, gives each to the processes that called `subscribe/1`, and refuses
+      `export/3` with `{:error, :monitor}`. `DBus` says more, in "Watching a bus";
+    * `auth_ctx: map` - what the mechanisms of authentication are given.
+  """
   defdelegate start_link(addresses, options), to: :dbus_connection
 
   defdelegate stop(conn), to: :dbus_connection
@@ -43,6 +57,11 @@ defmodule DBus.Connection do
   They are those of every match rule of the connection, whoever added it, and the
   process closes the file descriptors that come with them. For the signals of one
   object, use `DBus.RemoteObject.subscribe/3`.
+
+  On a connection started with `monitor: true`, the process also receives every method
+  call, whoever it is for, and the replies to the calls of other clients. It answers
+  none of them: the caller would get its answer beside that of the one it called, and
+  after `BecomeMonitor` the bus closes the connection.
   """
   defdelegate subscribe(conn), to: :dbus_connection
 

@@ -282,7 +282,8 @@ defmodule DBus.Server do
 
   When it returns, `c:init/1` has run and the path is served. It fails with the
   reason of `c:init/1`, or with that of the export: `{:already_exported, pid}` for
-  a path that another process serves, `{:invalid_path, path}`. It is
+  a path that another process serves, `{:invalid_path, path}`, and `:monitor` on a
+  connection that watches the bus, where nothing is served (`DBus`, "Watching a bus"). It is
   `{:reserved_interface, name}` for a contract named like an interface that the
   library answers, and `{:missing_callback, {module, :handle_get, 3}}`, or
   `{module, :handle_set, 4}`, for one with a property that the module has no callback
