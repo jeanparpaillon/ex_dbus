@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main, next]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  MIX_ENV: test
+
+jobs:
+  build:
+    name: Build & QA
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - otp: '28'
+            rebar3: '3.25.1'
+            elixir: '1.18.4-otp-28'
+          - otp: '28'
+            rebar3: '3.25.1'
+            elixir: '1.19.6-otp-28'
+          - otp: '29'
+            rebar3: '3.27.0'
+            elixir: '1.20.4-otp-29'
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Elixir/OTP
+        id: beam
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: ${{ matrix.otp }}
+          rebar3-version: ${{ matrix.rebar3 }}
+          elixir-version: ${{ matrix.elixir }}
+
+      - name: Restore dependencies and build cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            deps
+            _build
+          key: ${{ runner.os }}-mix-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('**/mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-mix-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-
+
+      - name: Fetch dependencies
+        run: mix deps.get
+
+      - name: Compile (warnings as errors)
+        run: mix compile --warnings-as-errors
+
+      # `dbus-run-session' gives the tests tagged `:bus' the session bus they
+      # need. Without one the run fails, `CI' being set (test/test_helper.exs).
+      # `--trace' names each test in the log, and lifts the timeout of a test.
+      - name: Run tests
+        run: dbus-run-session -- mix test --trace
+        timeout-minutes: 10
+
+      - name: Run Credo
+        run: mix credo --strict
+
+      # In `:dev', which ex_doc is a dependency of. It fails on a reference to a function
+      # that does not exist, in `usage-rules.md' too: a coding agent does what that says.
+      - name: Build the documentation (warnings as errors)
+        if: "${{ matrix.otp == '29' }}"
+        env:
+          MIX_ENV: dev
+        run: mix docs --warnings-as-errors
+
+      - name: Restore PLT cache
+        uses: actions/cache@v6
+        with:
+          path: priv/plts
+          key: ${{ runner.os }}-plt-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('**/mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-plt-${{ steps.beam.outputs.otp-version }}-${{ steps.beam.outputs.elixir-version }}-
+
+      - name: Build PLT
+        run: |
+          mkdir -p priv/plts
+          mix dialyzer --plt
+
+      - name: Run Dialyzer
+        run: mix dialyzer --format github --format dialyxir
