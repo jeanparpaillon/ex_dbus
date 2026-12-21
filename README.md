@@ -604,6 +604,13 @@ The tests that cross a bus are excluded, with a warning, when
 `DBUS_SESSION_BUS_ADDRESS` is not set, and those that call `dbus-send` or `busctl`
 when it is not installed. When `CI` is set, the run fails instead.
 
+## Contributing
+
+ex_dbus is worked on beside erlang-dbus, and files, numbers and closes its work
+as erlang-dbus does: its
+[CONTRIBUTING.md](https://github.com/jeanparpaillon/erlang-dbus/blob/master/CONTRIBUTING.md)
+says how. The work is on the branch `dev`.
+
 ## License
 
 Copyright (c) 2021 Mihai Potra
