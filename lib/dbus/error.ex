@@ -26,7 +26,8 @@ defmodule DBus.Error do
 
   This library has the names of the reference implementation that a handler
   commonly needs: `DBus.Error.Failed`, `DBus.Error.InvalidArgs`,
-  `DBus.Error.NotSupported` and `DBus.Error.AccessDenied`.
+  `DBus.Error.NotSupported`, `DBus.Error.AccessDenied` and
+  `DBus.Error.InteractiveAuthorizationRequired`.
   """
   defexception [:name, :message]
 
@@ -119,4 +120,19 @@ defmodule DBus.Error.AccessDenied do
   `org.freedesktop.DBus.Error.AccessDenied`: the caller is not allowed to do this.
   """
   use DBus.Error, name: "org.freedesktop.DBus.Error.AccessDenied"
+end
+
+defmodule DBus.Error.InteractiveAuthorizationRequired do
+  @moduledoc """
+  `org.freedesktop.DBus.Error.InteractiveAuthorizationRequired`: the caller would
+  be allowed to do this once the user is asked, through polkit or the like, and the
+  call does not allow the service to ask.
+
+  A call allows it with the flag `ALLOW_INTERACTIVE_AUTHORIZATION` ("Message
+  Format" in the specification). Raise this error for a call without the flag,
+  when asking the user would allow the operation: the caller then knows that it
+  can try again with the flag, where `DBus.Error.AccessDenied` tells it that it
+  cannot.
+  """
+  use DBus.Error, name: "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"
 end

@@ -34,7 +34,9 @@ defmodule DBus.ErrorTest do
           {DBus.Error.Failed, "org.freedesktop.DBus.Error.Failed"},
           {DBus.Error.InvalidArgs, "org.freedesktop.DBus.Error.InvalidArgs"},
           {DBus.Error.NotSupported, "org.freedesktop.DBus.Error.NotSupported"},
-          {DBus.Error.AccessDenied, "org.freedesktop.DBus.Error.AccessDenied"}
+          {DBus.Error.AccessDenied, "org.freedesktop.DBus.Error.AccessDenied"},
+          {DBus.Error.InteractiveAuthorizationRequired,
+           "org.freedesktop.DBus.Error.InteractiveAuthorizationRequired"}
         ] do
       assert module.exception([]).name == name
     end
